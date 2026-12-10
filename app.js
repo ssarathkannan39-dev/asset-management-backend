@@ -2,6 +2,9 @@ const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
+const mongoose = require('mongoose');
+const crypto = require('node:crypto');
+const rateLimit = require('express-rate-limit');
 
 const authRoutes = require('./routes/authRoutes');
 const assetRoutes = require('./routes/assetRoutes');
@@ -23,7 +26,18 @@ const eulaRoutes = require('./routes/eulaRoutes');
 const importRoutes = require('./routes/importRoutes');
 const calendarRoutes = require('./routes/calendarRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
+const institutionRoutes = require('./routes/institutionRoutes');
+const moduleRoutes = require('./routes/moduleRoutes');
+const vendorRoutes = require('./routes/vendorRoutes');
+const endpointRoutes = require('./routes/endpointRoutes');
+const approvalRoutes = require('./routes/approvalRoutes');
+const setupRoutes = require('./routes/setupRoutes');
+const ticketRoutes = require('./routes/ticketRoutes');
+const createServiceWorkflowRoutes = require('./routes/serviceWorkflowRoutes');
+const { requireEnabledModule } = require('./controllers/moduleController');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
+const { requireAuth } = require('./middleware/auth');
+const logger = require('./utils/logger');
 
 const app = express();
 
@@ -59,14 +73,84 @@ app.use(
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    exposedHeaders: ['X-Request-Id'],
   })
 );
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
+app.use((req, res, next) => {
+  req.requestId = crypto.randomUUID();
+  res.setHeader('X-Request-Id', req.requestId);
+  const startedAt = Date.now();
+  res.on('finish', () => {
+    const durationMs = Date.now() - startedAt;
+    if ((res.statusCode >= 500 && req.path !== '/api/ready') || durationMs >= 1000) {
+      logger.warn('http_request_slow_or_failed', {
+        requestId: req.requestId,
+        method: req.method,
+        path: req.path,
+        statusCode: res.statusCode,
+        durationMs,
+      });
+    }
+  });
+  next();
+});
+
+app.use('/api', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 1200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.path === '/health' || req.path === '/ready',
+  message: { error: 'TooManyRequests', message: 'Too many requests, please try again later' },
+}));
+
 app.get('/api/health', (req, res) => res.json({ status: 'ok', time: new Date().toISOString() }));
+app.get('/api/ready', (req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    checks: { database: ready ? 'connected' : 'disconnected' },
+  });
+});
 
 app.use('/api/auth', authRoutes);
+app.use('/api/modules', moduleRoutes);
+
+app.use('/api/assets', requireAuth, requireEnabledModule('assets'));
+app.use('/api/assignments', requireAuth, requireEnabledModule('assignments'));
+app.use('/api/maintenance', requireAuth, requireEnabledModule('maintenance'));
+app.use('/api/audit-logs', requireAuth, requireEnabledModule('audit-log'));
+app.use('/api/dashboard', requireAuth, requireEnabledModule('dashboard'));
+app.use('/api/accessories', requireAuth, requireEnabledModule('inventory'));
+app.use('/api/consumables', requireAuth, requireEnabledModule('inventory'));
+app.use('/api/licenses', requireAuth, requireEnabledModule('inventory'));
+app.use('/api/documents', requireAuth, requireEnabledModule('inventory'));
+app.use('/api/reports', requireAuth, requireEnabledModule('reports'));
+app.use('/api/requirements', requireAuth, requireEnabledModule('requirements'));
+app.use('/api/asset-requests', requireAuth, requireEnabledModule('requestable-items'));
+app.use('/api/users', requireAuth, requireEnabledModule('people'));
+app.use('/api/components', requireAuth, requireEnabledModule('inventory'));
+app.use('/api/kits', requireAuth, requireEnabledModule('inventory'));
+app.use('/api/eulas', requireAuth, requireEnabledModule('inventory'));
+app.use('/api/import', requireAuth, requireEnabledModule('import'));
+app.use('/api/calendar', requireAuth, requireEnabledModule('calendar'));
+app.use('/api/notifications', requireAuth, requireEnabledModule('dashboard'));
+app.use('/api/institutions', requireAuth, requireEnabledModule('settings'));
+app.use('/api/vendors', requireAuth, requireEnabledModule('vendors'));
+app.use('/api/endpoints', requireAuth, requireEnabledModule('endpoint-inventory'));
+app.use('/api/approvals', requireAuth, requireEnabledModule('approvals'));
+app.use('/api/setup', requireAuth, requireEnabledModule('setup-config'));
+app.use('/api/tickets', requireAuth, requireEnabledModule('tickets'));
+app.use('/api/tasks', requireAuth, requireEnabledModule('tasks'));
+app.use('/api/problems', requireAuth, requireEnabledModule('problems'));
+app.use('/api/changes', requireAuth, requireEnabledModule('changes'), requireEnabledModule('approvals'));
+app.use('/api/releases', requireAuth, requireEnabledModule('releases'));
+app.use('/api/knowledge', requireAuth, requireEnabledModule('knowledge-base'));
+app.use('/api/deployments', requireAuth, requireEnabledModule('deployment-tracking'));
+
 app.use('/api/assets', assetRoutes);
 app.use('/api/assignments', assignmentRoutes);
 app.use('/api/maintenance', maintenanceRoutes);
@@ -86,6 +170,18 @@ app.use('/api/eulas', eulaRoutes);
 app.use('/api/import', importRoutes);
 app.use('/api/calendar', calendarRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/institutions', institutionRoutes);
+app.use('/api/vendors', vendorRoutes);
+app.use('/api/endpoints', endpointRoutes);
+app.use('/api/approvals', approvalRoutes);
+app.use('/api/setup', setupRoutes);
+app.use('/api/tickets', ticketRoutes);
+app.use('/api/tasks', createServiceWorkflowRoutes('tasks'));
+app.use('/api/problems', createServiceWorkflowRoutes('problems'));
+app.use('/api/changes', createServiceWorkflowRoutes('changes'));
+app.use('/api/releases', createServiceWorkflowRoutes('releases'));
+app.use('/api/knowledge', createServiceWorkflowRoutes('knowledge-base'));
+app.use('/api/deployments', createServiceWorkflowRoutes('deployment-tracking'));
 
 app.use(notFoundHandler);
 app.use(errorHandler);

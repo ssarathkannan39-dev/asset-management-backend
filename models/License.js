@@ -18,22 +18,30 @@ const seatAssignmentSchema = new mongoose.Schema(
     asset: { type: mongoose.Schema.Types.ObjectId, ref: 'Asset' }, // optional: seat tied to a device
     assignedDate: { type: Date, default: Date.now },
     assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    notes: { type: String, trim: true },
+    notes: { type: String, trim: true },   
   },
   { _id: true, timestamps: true }
 );
 
 const licenseSchema = new mongoose.Schema(
   {
+    institution: { type: mongoose.Schema.Types.ObjectId, ref: 'Institution', required: true, index: true },
     name: { type: String, required: true, trim: true }, // e.g. "Adobe Creative Cloud"
     licenseKey: { type: String, trim: true },
     vendor: { type: String, trim: true },
+    vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor', default: null },
     category: { type: String, trim: true }, // e.g. "Design", "Productivity", "Security"
     seats: { type: Number, required: true, min: 1, default: 1 },
     purchaseDate: { type: Date },
     expirationDate: { type: Date },
     cost: { type: Number, min: 0 },
     notes: { type: String, trim: true },
+    productEdition: { type: String, trim: true },
+    licenseType: { type: String, enum: ['subscription', 'perpetual', 'volume', 'open_source', 'other'], default: 'subscription' },
+    purchaseOrder: { type: String, trim: true },
+    renewalTerm: { type: String, trim: true },
+    supportContact: { type: String, trim: true },
+    currency: { type: String, trim: true, uppercase: true, default: 'INR', maxlength: 3 },
     seatAssignments: [seatAssignmentSchema],
   },
   { timestamps: true }

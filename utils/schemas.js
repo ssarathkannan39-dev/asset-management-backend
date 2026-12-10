@@ -2,16 +2,41 @@ const { z } = require('zod');
 const { CATEGORIES, STATUSES } = require('../models/Asset');
 const { TYPES: MAINT_TYPES, STATUSES: MAINT_STATUSES } = require('../models/MaintenanceRecord');
 
+const nullableOptionalId = z.union([
+  z.string().trim().min(1),
+  z.null(),
+  z.literal(''),
+]).optional().transform((value) => (value === '' ? null : value));
+
 const registerSchema = z.object({
   name: z.string().min(2).max(80),
   email: z.string().email(),
   password: z.string().min(8).max(128),
-  role: z.enum(['asset_user', 'admin', 'superadmin']).optional(),
+  role: z.enum(['asset_user', 'service_technician', 'admin', 'superadmin']).optional(),
+  institutionId: nullableOptionalId,
 });
 
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
+  institutionId: nullableOptionalId,
+});
+
+const createUserSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  email: z.string().trim().email().max(254),
+  password: z.string().min(8).max(128),
+  role: z.enum(['asset_user', 'service_technician', 'admin', 'superadmin']).optional(),
+  institutionId: nullableOptionalId,
+});
+
+const forgotPasswordSchema = z.object({
+  email: z.string().trim().email(),
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string().regex(/^[a-f0-9]{64}$/i),
+  password: z.string().min(8).max(128),
 });
 
 const createAssetSchema = z.object({
@@ -24,9 +49,31 @@ const createAssetSchema = z.object({
   purchaseDate: z.string().datetime().optional().or(z.literal('')),
   purchaseCost: z.number().nonnegative().optional(),
   vendor: z.string().max(120).optional(),
+  vendorId: nullableOptionalId,
   warrantyExpiry: z.string().datetime().optional().or(z.literal('')),
   location: z.string().max(120).optional(),
   notes: z.string().max(2000).optional(),
+});
+
+const assetIdParamSchema = z.object({
+  id: z.string().regex(/^[a-fA-F0-9]{24}$/),
+});
+
+const assetTagParamSchema = z.object({
+  tag: z.string().trim().min(1).max(128),
+});
+
+const assetListQuerySchema = z.object({
+  search: z.string().trim().max(120).optional().or(z.literal('')),
+  category: z.enum(['all', ...CATEGORIES]).optional().or(z.literal('')),
+  status: z.enum(['all', ...STATUSES]).optional().or(z.literal('')),
+  page: z.coerce.number().int().min(1).optional().default(1),
+  limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+  sort: z.string().max(80).optional(),
+});
+
+const warrantyReminderQuerySchema = z.object({
+  days: z.coerce.number().int().min(1).max(365).optional().default(30),
 });
 
 const updateAssetSchema = createAssetSchema.partial();
@@ -47,6 +94,22 @@ const returnAssignmentSchema = z.object({
   notes: z.string().max(1000).optional(),
 });
 
+const accessoryCheckoutSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  email: z.string().trim().email().or(z.literal('')).optional(),
+  department: z.string().trim().max(120).optional(),
+  quantity: z.coerce.number().int().min(1).optional().default(1),
+  notes: z.string().trim().max(1000).optional(),
+});
+
+const consumableIssueSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  email: z.string().trim().email().or(z.literal('')).optional(),
+  department: z.string().trim().max(120).optional(),
+  quantity: z.coerce.number().int().min(1).optional().default(1),
+  notes: z.string().trim().max(1000).optional(),
+});
+
 const createMaintenanceSchema = z.object({
   asset: z.string().min(1),
   type: z.enum(MAINT_TYPES),
@@ -62,13 +125,242 @@ const createMaintenanceSchema = z.object({
 
 const updateMaintenanceSchema = createMaintenanceSchema.partial().omit({ asset: true });
 
+const licenseSchema = z.object({
+  institutionId: nullableOptionalId,
+  name: z.string().trim().min(1).max(160),
+  licenseKey: z.string().max(500).optional(),
+  vendor: z.string().max(120).optional(),
+  vendorId: nullableOptionalId,
+  category: z.string().max(100).optional(),
+  seats: z.coerce.number().int().min(1),
+  purchaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$|^\d{4}-\d{2}-\d{2}T/).optional().or(z.literal('')),
+  expirationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$|^\d{4}-\d{2}-\d{2}T/).optional().or(z.literal('')),
+  cost: z.coerce.number().min(0).optional(),
+  notes: z.string().max(3000).optional(),
+  productEdition: z.string().max(160).optional(),
+  licenseType: z.enum(['subscription', 'perpetual', 'volume', 'open_source', 'other']).optional(),
+  purchaseOrder: z.string().max(120).optional(),
+  renewalTerm: z.string().max(120).optional(),
+  supportContact: z.string().max(254).optional(),
+  currency: z.string().regex(/^[A-Za-z]{3}$/).optional(),
+});
+
+const vendorSchema = z.object({
+  institutionId: nullableOptionalId,
+  name: z.string().trim().min(1).max(120),
+  contactName: z.string().trim().max(120).optional(),
+  email: z.string().trim().email().max(254).optional().or(z.literal('')),
+  phone: z.string().trim().max(40).optional(),
+  website: z.string().trim().url().max(300).optional().or(z.literal('')),
+  address: z.string().trim().max(500).optional(),
+  notes: z.string().trim().max(2000).optional(),
+  status: z.enum(['active', 'inactive']).optional(),
+});
+const vendorUpdateSchema = vendorSchema.partial().omit({ institutionId: true });
+
+const approvalRequestSchema = z.object({
+  institutionId: nullableOptionalId,
+  requestType: z.enum(['hardware', 'software', 'access', 'change']),
+  title: z.string().trim().min(3).max(160),
+  description: z.string().trim().max(3000).optional(),
+  amount: z.coerce.number().min(0).optional(),
+  category: z.string().trim().max(80).optional(),
+});
+
+const approvalReviewSchema = z.object({
+  decision: z.enum(['approved', 'rejected']),
+  notes: z.string().trim().max(1000).optional(),
+});
+
+const createTicketSchema = z.object({
+  institutionId: nullableOptionalId,
+  title: z.string().trim().min(3).max(160),
+  description: z.string().trim().min(1).max(5000),
+  category: z.string().trim().min(1).max(80),
+  supportGroup: z.string().trim().max(100).optional(),
+  priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+});
+
+const updateTicketSchema = z.object({
+  status: z.enum(['open', 'in_progress', 'waiting', 'resolved', 'closed']).optional(),
+  priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+  supportGroup: z.string().trim().max(100).optional(),
+  assignee: nullableOptionalId,
+  comment: z.string().trim().min(1).max(3000).optional(),
+});
+
+const endpointRecordSchema = z.object({
+  hostname: z.string().trim().min(1).max(120),
+  serialNumber: z.string().trim().min(1).max(120),
+  manufacturer: z.string().trim().max(100).optional(),
+  model: z.string().trim().max(120).optional(),
+  operatingSystem: z.string().trim().max(120).optional(),
+  osVersion: z.string().trim().max(120).optional(),
+  lastSeenAt: z.string().datetime().optional().or(z.literal('')),
+  patchLevel: z.string().trim().max(120).optional(),
+  patchStatus: z.enum(['up_to_date', 'needs_patch', 'unknown']).optional(),
+  software: z.array(z.object({
+    name: z.string().trim().min(1).max(160),
+    version: z.string().trim().max(120).optional(),
+    publisher: z.string().trim().max(120).optional(),
+  })).max(200).optional(),
+  vulnerabilities: z.array(z.object({
+    reference: z.string().trim().max(80).optional(),
+    severity: z.enum(['informational', 'low', 'moderate', 'high', 'critical']),
+    title: z.string().trim().min(1).max(240),
+    detectedAt: z.string().datetime().optional().or(z.literal('')),
+    status: z.enum(['open', 'remediated']).optional(),
+  })).max(500).optional(),
+});
+
+const endpointImportSchema = z.object({
+  institutionId: nullableOptionalId,
+  records: z.array(endpointRecordSchema).min(1).max(500),
+});
+
+const slaRulesSchema = z.array(z.object({
+  name: z.string().trim().min(1).max(100),
+  priority: z.enum(['low', 'normal', 'high', 'urgent']),
+  responseHours: z.coerce.number().min(0).max(8760),
+  resolutionHours: z.coerce.number().min(0).max(8760),
+})).max(100).superRefine((rules, context) => {
+  const priorities = new Set();
+  rules.forEach((rule, index) => {
+    if (priorities.has(rule.priority)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: [index, 'priority'], message: 'Each priority can have only one SLA rule' });
+    }
+    priorities.add(rule.priority);
+  });
+});
+
+const approvalPoliciesSchema = z.array(z.object({
+  requestType: z.enum(['hardware', 'software', 'access', 'change']),
+  approverRole: z.enum(['admin', 'superadmin']).optional(),
+  approverRoles: z.array(z.enum(['admin', 'superadmin'])).min(1).max(10).optional(),
+})).max(4).superRefine((policies, context) => {
+  const requestTypes = new Set();
+  policies.forEach((policy, index) => {
+    if (requestTypes.has(policy.requestType)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: [index, 'requestType'], message: 'Each request type can have only one approval policy' });
+    }
+    requestTypes.add(policy.requestType);
+    if (policy.approverRoles && new Set(policy.approverRoles).size !== policy.approverRoles.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: [index, 'approverRoles'], message: 'Approval stages must use unique approver roles' });
+    }
+  });
+});
+
+const businessHoursSchema = z.object({
+  timezone: z.string().trim().min(1).max(80),
+  workingDays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+  startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  endTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  holidays: z.array(z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    name: z.string().trim().max(120).optional(),
+  })).max(1000),
+}).superRefine((calendar, context) => {
+  if (calendar.startTime >= calendar.endTime) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['endTime'], message: 'End time must be later than start time' });
+  }
+  if (new Set(calendar.workingDays).size !== calendar.workingDays.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['workingDays'], message: 'Working days must not contain duplicates' });
+  }
+  calendar.holidays.forEach(({ date }, index) => {
+    const [year, month, day] = date.split('-').map(Number);
+    const parsedDate = new Date(Date.UTC(year, month - 1, day));
+    if (parsedDate.getUTCFullYear() !== year || parsedDate.getUTCMonth() !== month - 1 || parsedDate.getUTCDate() !== day) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['holidays', index, 'date'], message: 'Holiday must be a real calendar date' });
+    }
+  });
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: calendar.timezone });
+  } catch {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['timezone'], message: 'Timezone must be a valid IANA timezone' });
+  }
+});
+
+const institutionConfigurationSchema = z.object({
+  institutionId: nullableOptionalId,
+  ticketCategories: z.array(z.string().trim().min(1).max(80)).max(100).optional(),
+  supportGroups: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
+  slaRules: slaRulesSchema.optional(),
+  businessHours: businessHoursSchema.optional(),
+  templates: z.array(z.object({
+    name: z.string().trim().min(1).max(100),
+    subject: z.string().trim().max(160).optional(),
+    body: z.string().trim().max(5000).optional(),
+  })).max(100).optional(),
+  automationRules: z.array(z.object({
+    name: z.string().trim().min(1).max(100),
+    trigger: z.enum(['approval_created', 'approval_approved', 'approval_rejected']),
+    action: z.enum(['notify_requester', 'notify_admin']),
+    enabled: z.boolean().default(true),
+  })).max(100).optional(),
+  approvalPolicies: approvalPoliciesSchema.optional(),
+});
+
+const serviceWorkflowFieldsSchema = z.object({
+  institutionId: nullableOptionalId,
+  title: z.string().trim().min(3).max(180),
+  description: z.string().trim().max(5000).optional(),
+  priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+  category: z.string().trim().max(100).optional(),
+  assignee: nullableOptionalId,
+  dueAt: z.string().datetime().optional().or(z.literal('')),
+  impact: z.string().trim().max(1000).optional(),
+  risk: z.string().trim().max(1000).optional(),
+  rootCause: z.string().trim().max(3000).optional(),
+  resolution: z.string().trim().max(3000).optional(),
+  windowStart: z.string().datetime().optional().or(z.literal('')),
+  windowEnd: z.string().datetime().optional().or(z.literal('')),
+  version: z.string().trim().max(120).optional(),
+  environment: z.string().trim().max(120).optional(),
+  body: z.string().trim().max(20000).optional(),
+  tags: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+});
+
+const validateWorkflowWindow = (record, context) => {
+  if (record.windowStart && record.windowEnd && new Date(record.windowEnd) <= new Date(record.windowStart)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['windowEnd'], message: 'Window end must be later than window start' });
+  }
+};
+
+const serviceWorkflowCreateSchema = serviceWorkflowFieldsSchema.superRefine(validateWorkflowWindow);
+const serviceWorkflowUpdateSchema = serviceWorkflowFieldsSchema.partial().omit({ institutionId: true }).extend({
+  status: z.string().trim().min(1).max(40).optional(),
+  note: z.string().trim().max(1000).optional(),
+}).superRefine(validateWorkflowWindow);
+
 module.exports = {
   registerSchema,
   loginSchema,
+  createUserSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
   createAssetSchema,
+  assetIdParamSchema,
+  assetTagParamSchema,
+  assetListQuerySchema,
+  warrantyReminderQuerySchema,
   updateAssetSchema,
   createAssignmentSchema,
   returnAssignmentSchema,
+  accessoryCheckoutSchema,
+  consumableIssueSchema,
   createMaintenanceSchema,
   updateMaintenanceSchema,
+  licenseSchema,
+  licenseUpdateSchema: licenseSchema.partial(),
+  vendorSchema,
+  vendorUpdateSchema,
+  approvalRequestSchema,
+  approvalReviewSchema,
+  createTicketSchema,
+  updateTicketSchema,
+  endpointRecordSchema,
+  endpointImportSchema,
+  institutionConfigurationSchema,
+  serviceWorkflowCreateSchema,
+  serviceWorkflowUpdateSchema,
 };
