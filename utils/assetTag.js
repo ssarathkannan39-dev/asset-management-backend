@@ -1,4 +1,5 @@
 const Asset = require('../models/Asset');
+const mongoose = require('mongoose');
 
 /**
  * Generates the next sequential asset tag, e.g. AST-000001, AST-000002 ...
@@ -7,7 +8,9 @@ const Asset = require('../models/Asset');
 async function nextAssetTag({ institutionId } = {}) {
   const filter = { assetTag: /^AST-\d+$/ };
   if (institutionId) {
-    filter.institution = institutionId;
+    filter.institution = mongoose.isObjectIdOrHexString(institutionId)
+      ? new mongoose.Types.ObjectId(institutionId)
+      : institutionId;
   }
 
   const [last] = await Asset.aggregate([

@@ -11,7 +11,8 @@ const WORKFLOW_STATUSES = [
 const historySchema = new mongoose.Schema({
   status: { type: String, enum: WORKFLOW_STATUSES, required: true },
   note: { type: String, trim: true, maxlength: 1000 },
-  changedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  changedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  source: { type: String, enum: ['user', 'integration'], default: 'user' },
   changedAt: { type: Date, default: Date.now },
 }, { _id: false });
 
@@ -38,6 +39,8 @@ const serviceWorkflowRecordSchema = new mongoose.Schema({
   tags: { type: [String], default: [] },
   approvalRequest: { type: mongoose.Schema.Types.ObjectId, ref: 'ApprovalRequest' },
   history: { type: [historySchema], default: [] },
+  callbackCredentialHash: { type: String, select: false, default: null },
+  callbackLastRequestAt: { type: Date, select: false, default: null },
 }, { timestamps: true });
 
 serviceWorkflowRecordSchema.index({ institution: 1, workflowType: 1, status: 1, createdAt: -1 });

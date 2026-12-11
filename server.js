@@ -1,8 +1,23 @@
 require('dotenv').config();
 const { configureJwtSecrets } = require('./utils/jwtSecrets');
+const { startMaintenanceScheduler } = require('./utils/maintenanceScheduler');
+const { startWarrantyReminderScheduler } = require('./utils/warrantyReminderScheduler');
+const { startEmailQueueScheduler } = require('./utils/emailQueueScheduler');
 const logger = require('./utils/logger');
+const objectStorage = require('./utils/objectStorage');
+const { connectRateLimitRedis } = require('./utils/rateLimitRedis');
 
 configureJwtSecrets();
+if (process.env.NODE_ENV === 'production') {
+  if (!process.env.REDIS_URL) throw new Error('REDIS_URL is required in production for shared rate limits');
+  objectStorage.validateConfiguration();
+  if (!process.env.ENDPOINT_COLLECTOR_SIGNING_SECRET || Buffer.byteLength(process.env.ENDPOINT_COLLECTOR_SIGNING_SECRET) < 32) {
+    throw new Error('ENDPOINT_COLLECTOR_SIGNING_SECRET must contain at least 32 characters in production');
+  }
+  if (!process.env.DEPLOYMENT_CALLBACK_SIGNING_SECRET || Buffer.byteLength(process.env.DEPLOYMENT_CALLBACK_SIGNING_SECRET) < 32) {
+    throw new Error('DEPLOYMENT_CALLBACK_SIGNING_SECRET must contain at least 32 characters in production');
+  }
+}
 
 const app = require('./app');
 const connectDB = require('./config/db');
@@ -38,7 +53,13 @@ function listenOn(port, ports) {
 }
 
 connectDB()
-  .then(() => listenOn(candidatePorts[0], candidatePorts.slice(1)))
+  .then(() => connectRateLimitRedis())
+  .then(() => {
+    startMaintenanceScheduler();
+    startWarrantyReminderScheduler();
+    startEmailQueueScheduler();
+    listenOn(candidatePorts[0], candidatePorts.slice(1));
+  })
   .catch((err) => {
     logger.error('database_startup_failed', { errorName: err.name || 'Error', errorCode: err.code });
     process.exit(1);

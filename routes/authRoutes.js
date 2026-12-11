@@ -4,10 +4,12 @@ const validate = require('../middleware/validate');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { registerSchema, loginSchema, forgotPasswordSchema, resetPasswordSchema } = require('../utils/schemas');
 const authController = require('../controllers/authController');
+const { createRateLimitStore } = require('../utils/rateLimitRedis');
 
 const router = express.Router();
 
 const authLimiter = rateLimit({
+  store: createRateLimitStore('asset-manager:auth:'),
   windowMs: 60 * 1000,
   limit: 10,
   standardHeaders: true,

@@ -9,6 +9,23 @@ const { NotFoundError, ConflictError, ForbiddenError } = require('../utils/error
 const { scopeInstitution } = require('../utils/institutionScope');
 const asyncHandler = require('../utils/asyncHandler');
 
+const normalizeSerialNumber = (value) => String(value || '').trim().toLocaleLowerCase('en-US');
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const assertUniqueSerialNumber = async ({ institution, serialNumber, assetId }) => {
+  const normalized = normalizeSerialNumber(serialNumber);
+  if (!normalized) return;
+  const existing = await Asset.findOne({
+    institution,
+    ...(assetId ? { _id: { $ne: assetId } } : {}),
+    $or: [
+      { serialNumberNormalized: normalized },
+      { serialNumber: new RegExp(`^${escapeRegex(String(serialNumber).trim())}$`, 'i') },
+    ],
+  }).select('_id').lean();
+  if (existing) throw new ConflictError('Serial number is already in use at this institution');
+};
+
 const normalizeInstitutionId = (value) => {
   if (!value) return null;
   if (typeof value === 'string') return value;
@@ -38,8 +55,16 @@ const list = asyncHandler(async (req, res) => {
   const { search, category, status, page = 1, limit = 20, sort = '-createdAt' } = req.query;
 
   const filter = getTenantFilter(req);
-  if (category) filter.category = category;
-  if (status) filter.status = status;
+  if (category && category !== 'all') filter.category = category;
+  if (status && status !== 'all') {
+    if (status === 'deleted' && !['admin', 'superadmin'].includes(req.user?.role)) {
+      throw new ForbiddenError('Only administrators can view deleted assets');
+    }
+    filter.status = status;
+  } else {
+    filter.status = { $nin: ['archived', 'deleted'] };
+    filter.deletedAt = null;
+  }
   if (search) filter.$text = { $search: search };
 
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
@@ -67,6 +92,8 @@ const warrantyReminders = asyncHandler(async (req, res) => {
   const until = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
   const data = await Asset.find({
     ...getTenantFilter(req),
+    status: { $nin: ['archived', 'deleted'] },
+    deletedAt: null,
     warrantyExpiry: { $gte: now, $lte: until },
   })
     .select('name assetTag category warrantyExpiry status vendor')
@@ -80,6 +107,9 @@ const getById = asyncHandler(async (req, res) => {
   const asset = await Asset.findById(req.params.id).populate('currentAssignment');
   if (!asset) throw new NotFoundError('Asset not found');
   await ensureTenantAccess(req, asset);
+  if ((asset.deletedAt || asset.status === 'deleted') && !['admin', 'superadmin'].includes(req.user?.role)) {
+    throw new NotFoundError('Asset not found');
+  }
 
   const [assignmentHistory, maintenanceHistory] = await Promise.all([
     Assignment.find({ asset: asset._id, institution: asset.institution }).sort('-checkoutDate'),
@@ -121,7 +151,11 @@ const sanitizeAssetForScan = (asset) => {
 // Lookup by human-readable tag - used by the QR scan flow
 const getByTag = asyncHandler(async (req, res) => {
   const rawTag = String(req.params.tag || '').trim();
-  const filter = getTenantFilter(req, { assetTag: rawTag });
+  const filter = getTenantFilter(req, {
+    assetTag: rawTag,
+    status: { $nin: ['archived', 'deleted'] },
+    deletedAt: null,
+  });
   const asset = await Asset.findOne(filter)
     .populate({
       path: 'currentAssignment',
@@ -140,6 +174,7 @@ const create = asyncHandler(async (req, res) => {
   if (!institutionId) {
     throw new ForbiddenError('Select an institution before creating assets');
   }
+  await assertUniqueSerialNumber({ institution: institutionId, serialNumber: req.body.serialNumber });
   const vendor = req.body.vendorId
     ? await Vendor.findOne({ _id: req.body.vendorId, institution: institutionId }).select('name')
     : null;
@@ -166,6 +201,11 @@ const update = asyncHandler(async (req, res) => {
   const asset = await Asset.findById(req.params.id);
   if (!asset) throw new NotFoundError('Asset not found');
   await ensureTenantAccess(req, asset);
+  await assertUniqueSerialNumber({
+    institution: asset.institution,
+    serialNumber: req.body.serialNumber === undefined ? asset.serialNumber : req.body.serialNumber,
+    assetId: asset._id,
+  });
 
   if (req.body.vendorId) {
     const vendor = await Vendor.findOne({ _id: req.body.vendorId, institution: asset.institution }).select('name');
@@ -177,6 +217,24 @@ const update = asyncHandler(async (req, res) => {
     req.body.vendorId = null;
   }
   const before = asset.toObject();
+  if (req.body.status === 'deleted' && asset.status !== 'deleted') {
+    if (asset.status === 'assigned') throw new ConflictError('Cannot delete an assigned asset - return it first');
+    asset.deletedFromStatus = asset.status;
+    asset.deletedAt = new Date();
+    asset.deletedBy = req.user._id;
+  } else if (req.body.status && req.body.status !== 'deleted' && asset.status === 'deleted') {
+    asset.deletedAt = null;
+    asset.deletedBy = null;
+    asset.deletedFromStatus = null;
+  }
+  if (req.body.status === 'archived' && asset.status !== 'archived') {
+    if (asset.status === 'assigned') throw new ConflictError('Cannot archive an assigned asset - return it first');
+    asset.archivedFromStatus = asset.status;
+    asset.archivedAt = new Date();
+  } else if (req.body.status && req.body.status !== 'archived' && asset.status === 'archived') {
+    asset.archivedAt = null;
+    asset.archivedFromStatus = null;
+  }
   Object.assign(asset, req.body);
   if (req.user?.institution && asset.institution?.toString() !== (req.user.institution._id || req.user.institution).toString()) {
     asset.institution = req.user.institution._id || req.user.institution;
@@ -202,14 +260,73 @@ const remove = asyncHandler(async (req, res) => {
   if (asset.status === 'assigned') {
     throw new ConflictError('Cannot delete an asset that is currently assigned - return it first');
   }
+  if (asset.status === 'deleted' || asset.deletedAt) {
+    throw new ConflictError('Asset is already deleted');
+  }
 
-  await asset.deleteOne();
-  await Assignment.deleteMany({ asset: asset._id, institution: asset.institution });
-  await Maintenance.deleteMany({ asset: asset._id, institution: asset.institution });
+  const before = asset.toObject();
+  asset.deletedFromStatus = asset.status;
+  asset.deletedAt = new Date();
+  asset.deletedBy = req.user._id;
+  asset.status = 'deleted';
+  await asset.save();
 
-  await recordAudit({ req, action: 'delete', entityType: 'Asset', entityId: asset._id, entityLabel: asset.assetTag, changes: { before: asset.toObject() } });
+  await recordAudit({ req, action: 'delete', entityType: 'Asset', entityId: asset._id, entityLabel: asset.assetTag, changes: { before, after: asset.toObject() } });
 
-  res.status(204).send();
+  res.json({ asset });
+});
+
+const restore = asyncHandler(async (req, res) => {
+  const asset = await Asset.findById(req.params.id);
+  if (!asset) throw new NotFoundError('Asset not found');
+  await ensureTenantAccess(req, asset);
+  if (!asset.deletedAt && asset.status !== 'deleted') throw new ConflictError('Asset is not deleted');
+
+  const before = asset.toObject();
+  const restoredStatus = asset.deletedFromStatus && asset.deletedFromStatus !== 'deleted'
+    ? asset.deletedFromStatus
+    : 'available';
+  asset.status = restoredStatus;
+  asset.deletedAt = null;
+  asset.deletedBy = null;
+  asset.deletedFromStatus = null;
+  await asset.save();
+  await recordAudit({ req, action: 'restore', entityType: 'Asset', entityId: asset._id, entityLabel: asset.assetTag, changes: { before, after: asset.toObject() } });
+  res.json({ asset });
+});
+
+const archive = asyncHandler(async (req, res) => {
+  const asset = await Asset.findById(req.params.id);
+  if (!asset) throw new NotFoundError('Asset not found');
+  await ensureTenantAccess(req, asset);
+  if (asset.deletedAt || asset.status === 'deleted') throw new ConflictError('Restore the asset before archiving it');
+  if (asset.status === 'assigned') throw new ConflictError('Cannot archive an assigned asset - return it first');
+  if (asset.status === 'archived') throw new ConflictError('Asset is already archived');
+
+  const before = asset.toObject();
+  asset.archivedFromStatus = asset.status;
+  asset.archivedAt = new Date();
+  asset.status = 'archived';
+  await asset.save();
+  await recordAudit({ req, action: 'archive', entityType: 'Asset', entityId: asset._id, entityLabel: asset.assetTag, changes: { before, after: asset.toObject() } });
+  res.json({ asset });
+});
+
+const unarchive = asyncHandler(async (req, res) => {
+  const asset = await Asset.findById(req.params.id);
+  if (!asset) throw new NotFoundError('Asset not found');
+  await ensureTenantAccess(req, asset);
+  if (asset.status !== 'archived') throw new ConflictError('Asset is not archived');
+
+  const before = asset.toObject();
+  asset.status = asset.archivedFromStatus && !['archived', 'deleted'].includes(asset.archivedFromStatus)
+    ? asset.archivedFromStatus
+    : 'available';
+  asset.archivedAt = null;
+  asset.archivedFromStatus = null;
+  await asset.save();
+  await recordAudit({ req, action: 'unarchive', entityType: 'Asset', entityId: asset._id, entityLabel: asset.assetTag, changes: { before, after: asset.toObject() } });
+  res.json({ asset });
 });
 
 const regenerateQr = asyncHandler(async (req, res) => {
@@ -223,4 +340,4 @@ const regenerateQr = asyncHandler(async (req, res) => {
   res.json({ qrCode: asset.qrCode });
 });
 
-module.exports = { list, warrantyReminders, getById, getByTag, create, update, remove, regenerateQr };
+module.exports = { list, warrantyReminders, getById, getByTag, create, update, remove, restore, archive, unarchive, regenerateQr };

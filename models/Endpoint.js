@@ -27,10 +27,13 @@ const endpointSchema = new mongoose.Schema({
   patchStatus: { type: String, enum: ['up_to_date', 'needs_patch', 'unknown'], default: 'unknown', index: true },
   software: { type: [installedSoftwareSchema], default: [] },
   vulnerabilities: { type: [vulnerabilitySnapshotSchema], default: [] },
-  source: { type: String, enum: ['manual_import'], default: 'manual_import', immutable: true },
+  source: { type: String, enum: ['manual_import', 'collector'], default: 'manual_import' },
   importedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  collectorCredentialHash: { type: String, select: false, default: null },
+  lastCollectorRequestAt: { type: Date, default: null, select: false },
 }, { timestamps: true });
 
 endpointSchema.index({ institution: 1, serialNumber: 1 }, { unique: true });
 endpointSchema.index({ institution: 1, hostname: 1 });
+endpointSchema.index({ collectorCredentialHash: 1 }, { sparse: true });
 module.exports = mongoose.model('Endpoint', endpointSchema);

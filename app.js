@@ -5,6 +5,7 @@ const helmet = require('helmet');
 const mongoose = require('mongoose');
 const crypto = require('node:crypto');
 const rateLimit = require('express-rate-limit');
+const { createRateLimitStore, rateLimitRedisStatus } = require('./utils/rateLimitRedis');
 
 const authRoutes = require('./routes/authRoutes');
 const assetRoutes = require('./routes/assetRoutes');
@@ -19,6 +20,8 @@ const documentListRoutes = require('./routes/documentListRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const requirementRoutes = require('./routes/requirementRoutes');
 const assetRequestRoutes = require('./routes/assetRequestRoutes');
+const requestRoutes = require('./routes/requestRoutes');
+const assetAuditRoutes = require('./routes/assetAuditRoutes');
 const userRoutes = require('./routes/userRoutes');
 const componentRoutes = require('./routes/componentRoutes');
 const kitRoutes = require('./routes/kitRoutes');
@@ -26,10 +29,13 @@ const eulaRoutes = require('./routes/eulaRoutes');
 const importRoutes = require('./routes/importRoutes');
 const calendarRoutes = require('./routes/calendarRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
+const messageRoutes = require('./routes/messageRoutes');
 const institutionRoutes = require('./routes/institutionRoutes');
 const moduleRoutes = require('./routes/moduleRoutes');
 const vendorRoutes = require('./routes/vendorRoutes');
 const endpointRoutes = require('./routes/endpointRoutes');
+const endpointCollectorRoutes = require('./routes/endpointCollectorRoutes');
+const deploymentCallbackRoutes = require('./routes/deploymentCallbackRoutes');
 const approvalRoutes = require('./routes/approvalRoutes');
 const setupRoutes = require('./routes/setupRoutes');
 const ticketRoutes = require('./routes/ticketRoutes');
@@ -72,11 +78,16 @@ app.use(
     origin: process.env.CLIENT_URL || 'http://localhost:5173',
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Credential-Id', 'X-Timestamp', 'X-Signature'],
     exposedHeaders: ['X-Request-Id'],
   })
 );
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({
+  limit: '1mb',
+  verify: (req, res, buffer) => {
+    req.rawBody = Buffer.from(buffer);
+  },
+}));
 app.use(cookieParser());
 
 app.use((req, res, next) => {
@@ -99,6 +110,7 @@ app.use((req, res, next) => {
 });
 
 app.use('/api', rateLimit({
+  store: createRateLimitStore('asset-manager:api:'),
   windowMs: 15 * 60 * 1000,
   limit: 1200,
   standardHeaders: true,
@@ -109,15 +121,22 @@ app.use('/api', rateLimit({
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', time: new Date().toISOString() }));
 app.get('/api/ready', (req, res) => {
-  const ready = mongoose.connection.readyState === 1;
+  const redisStatus = rateLimitRedisStatus();
+  const ready = mongoose.connection.readyState === 1
+    && (redisStatus === 'not_configured' || redisStatus === 'connected');
   res.status(ready ? 200 : 503).json({
     status: ready ? 'ready' : 'not_ready',
-    checks: { database: ready ? 'connected' : 'disconnected' },
+    checks: {
+      database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+      redis: redisStatus,
+    },
   });
 });
 
 app.use('/api/auth', authRoutes);
 app.use('/api/modules', moduleRoutes);
+app.use('/api/endpoint-collector', endpointCollectorRoutes);
+app.use('/api/deployment-callbacks', deploymentCallbackRoutes);
 
 app.use('/api/assets', requireAuth, requireEnabledModule('assets'));
 app.use('/api/assignments', requireAuth, requireEnabledModule('assignments'));
@@ -131,6 +150,8 @@ app.use('/api/documents', requireAuth, requireEnabledModule('inventory'));
 app.use('/api/reports', requireAuth, requireEnabledModule('reports'));
 app.use('/api/requirements', requireAuth, requireEnabledModule('requirements'));
 app.use('/api/asset-requests', requireAuth, requireEnabledModule('requestable-items'));
+app.use('/api/requests', requireAuth, requireEnabledModule('requestable-items'));
+app.use('/api/asset-audits', requireAuth, requireEnabledModule('audit-log'));
 app.use('/api/users', requireAuth, requireEnabledModule('people'));
 app.use('/api/components', requireAuth, requireEnabledModule('inventory'));
 app.use('/api/kits', requireAuth, requireEnabledModule('inventory'));
@@ -138,6 +159,7 @@ app.use('/api/eulas', requireAuth, requireEnabledModule('inventory'));
 app.use('/api/import', requireAuth, requireEnabledModule('import'));
 app.use('/api/calendar', requireAuth, requireEnabledModule('calendar'));
 app.use('/api/notifications', requireAuth, requireEnabledModule('dashboard'));
+app.use('/api/messages', requireAuth, requireEnabledModule('dashboard'), messageRoutes);
 app.use('/api/institutions', requireAuth, requireEnabledModule('settings'));
 app.use('/api/vendors', requireAuth, requireEnabledModule('vendors'));
 app.use('/api/endpoints', requireAuth, requireEnabledModule('endpoint-inventory'));
@@ -163,6 +185,8 @@ app.use('/api/documents', documentListRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/requirements', requirementRoutes);
 app.use('/api/asset-requests', assetRequestRoutes);
+app.use('/api/requests', requestRoutes);
+app.use('/api/asset-audits', assetAuditRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/components', componentRoutes);
 app.use('/api/kits', kitRoutes);

@@ -12,6 +12,9 @@ function createServiceWorkflowRoutes(workflowType) {
     ? ['asset_user', 'service_technician', 'admin', 'superadmin']
     : ['service_technician', 'admin', 'superadmin'];
   router.post('/', requireRole(...createRoles), validate(serviceWorkflowCreateSchema), controller.create(workflowType));
+  if (workflowType === 'deployment-tracking') {
+    router.post('/:id/callback-credential', requireRole('admin', 'superadmin'), validate(assetIdParamSchema, 'params'), controller.issueDeploymentCallback);
+  }
   router.patch('/:id', requireRole('service_technician', 'admin', 'superadmin'), validate(assetIdParamSchema, 'params'), validate(serviceWorkflowUpdateSchema), controller.update(workflowType));
   return router;
 }

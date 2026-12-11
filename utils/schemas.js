@@ -12,7 +12,7 @@ const registerSchema = z.object({
   name: z.string().min(2).max(80),
   email: z.string().email(),
   password: z.string().min(8).max(128),
-  role: z.enum(['asset_user', 'service_technician', 'admin', 'superadmin']).optional(),
+  role: z.enum(['asset_user', 'service_technician', 'employee', 'department_head', 'asset_manager', 'auditor', 'admin', 'superadmin']).optional(),
   institutionId: nullableOptionalId,
 });
 
@@ -26,7 +26,7 @@ const createUserSchema = z.object({
   name: z.string().trim().min(2).max(80),
   email: z.string().trim().email().max(254),
   password: z.string().min(8).max(128),
-  role: z.enum(['asset_user', 'service_technician', 'admin', 'superadmin']).optional(),
+  role: z.enum(['asset_user', 'service_technician', 'employee', 'department_head', 'asset_manager', 'auditor', 'admin', 'superadmin']).optional(),
   institutionId: nullableOptionalId,
 });
 
@@ -44,8 +44,9 @@ const createAssetSchema = z.object({
   category: z.enum(CATEGORIES),
   brand: z.string().max(80).optional(),
   model: z.string().max(80).optional(),
-  serialNumber: z.string().max(120).optional(),
+  serialNumber: z.string().trim().max(120).optional(),
   status: z.enum(STATUSES).optional(),
+  nextAuditAt: z.string().datetime().nullable().optional(),
   purchaseDate: z.string().datetime().optional().or(z.literal('')),
   purchaseCost: z.number().nonnegative().optional(),
   vendor: z.string().max(120).optional(),
@@ -57,6 +58,50 @@ const createAssetSchema = z.object({
 
 const assetIdParamSchema = z.object({
   id: z.string().regex(/^[a-fA-F0-9]{24}$/),
+});
+
+const workflowRequestCreateSchema = z.object({
+  assetId: z.string().regex(/^[a-fA-F0-9]{24}$/),
+  note: z.string().trim().max(500).optional(),
+});
+
+const workflowRequestRejectionSchema = z.object({
+  comments: z.string().trim().min(1).max(500),
+});
+
+const assetAuditCreateSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  assetIds: z.array(z.string().regex(/^[a-fA-F0-9]{24}$/)).max(500).optional().superRefine((ids, context) => {
+    if (ids && new Set(ids.map((id) => id.toLowerCase())).size !== ids.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: 'Each asset can only be selected once' });
+    }
+  }),
+});
+
+const assetAuditScanSchema = z.object({
+  assetId: z.string().regex(/^[a-fA-F0-9]{24}$/),
+  result: z.enum(['found', 'missing', 'damaged']),
+  comment: z.string().trim().max(500).optional(),
+});
+
+const assetDisposalSchema = z.object({
+  proceeds: z.number().nonnegative(),
+  disposedAt: z.string().datetime().optional(),
+});
+
+const depreciationPostSchema = z.object({
+  year: z.number().int().min(1900).max(9999),
+  method: z.enum(['straight_line', 'declining_balance']),
+  salvageValue: z.number().nonnegative(),
+  usefulLifeYears: z.number().int().min(1).optional(),
+  rate: z.number().gt(0).lte(1).optional(),
+}).superRefine((entry, context) => {
+  if (entry.method === 'straight_line' && entry.usefulLifeYears === undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['usefulLifeYears'], message: 'Required for straight-line depreciation' });
+  }
+  if (entry.method === 'declining_balance' && entry.rate === undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['rate'], message: 'Required for declining-balance depreciation' });
+  }
 });
 
 const assetTagParamSchema = z.object({
@@ -87,6 +132,22 @@ const createAssignmentSchema = z.object({
   }),
   conditionOnAssign: z.string().max(500).optional(),
   notes: z.string().max(1000).optional(),
+});
+
+const bulkCheckoutSchema = z.object({
+  assetIds: z.array(z.string().regex(/^[a-fA-F0-9]{24}$/)).min(1).max(100),
+  assignedTo: z.object({
+    name: z.string().trim().min(1).max(120),
+    email: z.string().trim().email().or(z.literal('')).optional(),
+    department: z.string().trim().max(120).optional(),
+  }),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  conditionOut: z.string().trim().max(500).optional(),
+  notes: z.string().trim().max(1000).optional(),
+}).superRefine((entry, context) => {
+  if (new Set(entry.assetIds.map((id) => id.toLowerCase())).size !== entry.assetIds.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['assetIds'], message: 'Each asset can only be selected once' });
+  }
 });
 
 const returnAssignmentSchema = z.object({
@@ -218,6 +279,27 @@ const endpointImportSchema = z.object({
   records: z.array(endpointRecordSchema).min(1).max(500),
 });
 
+const endpointCollectorSnapshotSchema = z.object({
+  hostname: z.string().trim().min(1).max(120),
+  serialNumber: z.string().trim().min(1).max(120),
+  manufacturer: z.string().trim().max(100).optional(),
+  model: z.string().trim().max(120).optional(),
+  operatingSystem: z.string().trim().max(120).optional(),
+  osVersion: z.string().trim().max(120).optional(),
+  patchLevel: z.string().trim().max(120).optional(),
+  patchStatus: z.enum(['up_to_date', 'needs_patch', 'unknown']).optional(),
+  software: z.array(z.object({
+    name: z.string().trim().min(1).max(160),
+    version: z.string().trim().max(120).optional(),
+    publisher: z.string().trim().max(120).optional(),
+  })).max(200).optional(),
+}).strict();
+
+const deploymentCallbackSchema = z.object({
+  status: z.enum(['scheduled', 'completed', 'failed', 'cancelled']),
+  note: z.string().trim().max(1000).optional(),
+}).strict();
+
 const slaRulesSchema = z.array(z.object({
   name: z.string().trim().min(1).max(100),
   priority: z.enum(['low', 'normal', 'high', 'urgent']),
@@ -282,6 +364,7 @@ const businessHoursSchema = z.object({
 
 const institutionConfigurationSchema = z.object({
   institutionId: nullableOptionalId,
+  auditIntervalDays: z.number().int().min(1).max(3650).optional(),
   ticketCategories: z.array(z.string().trim().min(1).max(80)).max(100).optional(),
   supportGroups: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
   slaRules: slaRulesSchema.optional(),
@@ -332,6 +415,28 @@ const serviceWorkflowUpdateSchema = serviceWorkflowFieldsSchema.partial().omit({
   note: z.string().trim().max(1000).optional(),
 }).superRefine(validateWorkflowWindow);
 
+const messagingObjectId = z.string().regex(/^[a-fA-F0-9]{24}$/);
+const conversationIdParamSchema = z.object({ id: messagingObjectId });
+const messageAttachmentParamsSchema = z.object({
+  id: messagingObjectId,
+  messageId: messagingObjectId,
+  attachmentId: messagingObjectId,
+});
+const createSpaceSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(500).optional(),
+  memberIds: z.array(messagingObjectId).max(100).optional().default([]),
+});
+const startDirectMessageSchema = z.object({ userId: messagingObjectId });
+const createMessageSchema = z.object({
+  text: z.string().trim().max(4000).optional().default(''),
+  replyTo: messagingObjectId.optional(),
+});
+const messageListQuerySchema = z.object({
+  before: z.string().datetime().optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional().default(50),
+});
+
 module.exports = {
   registerSchema,
   loginSchema,
@@ -340,11 +445,18 @@ module.exports = {
   resetPasswordSchema,
   createAssetSchema,
   assetIdParamSchema,
+  workflowRequestCreateSchema,
+  workflowRequestRejectionSchema,
+  assetAuditCreateSchema,
+  assetAuditScanSchema,
+  assetDisposalSchema,
+  depreciationPostSchema,
   assetTagParamSchema,
   assetListQuerySchema,
   warrantyReminderQuerySchema,
   updateAssetSchema,
   createAssignmentSchema,
+  bulkCheckoutSchema,
   returnAssignmentSchema,
   accessoryCheckoutSchema,
   consumableIssueSchema,
@@ -360,7 +472,15 @@ module.exports = {
   updateTicketSchema,
   endpointRecordSchema,
   endpointImportSchema,
+  endpointCollectorSnapshotSchema,
+  deploymentCallbackSchema,
   institutionConfigurationSchema,
   serviceWorkflowCreateSchema,
   serviceWorkflowUpdateSchema,
+  conversationIdParamSchema,
+  messageAttachmentParamsSchema,
+  createSpaceSchema,
+  startDirectMessageSchema,
+  createMessageSchema,
+  messageListQuerySchema,
 };

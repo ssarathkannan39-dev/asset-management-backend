@@ -100,7 +100,7 @@ exports.create = async (req, res, next) => {
     if (req.user?.role === 'admin' && !['asset_user', 'service_technician'].includes(role)) {
       throw new ForbiddenError('Admins can create asset-user accounts only; service-technician accounts may also be created');
     }
-    if (!['asset_user', 'service_technician', 'admin', 'superadmin'].includes(role)) {
+    if (!['asset_user', 'service_technician', 'employee', 'department_head', 'asset_manager', 'auditor', 'admin', 'superadmin'].includes(role)) {
       throw new ValidationError('Invalid user role');
     }
     if (await User.exists({ email: normalizedEmail })) {
@@ -167,7 +167,7 @@ exports.update = async (req, res, next) => {
       user.institutions = institutionId ? Array.from(new Set([...(user.institutions || []), institutionId])).map((id) => id.toString()) : user.institutions || [];
     }
     if (req.body.role !== undefined) {
-      if (!['asset_user', 'service_technician', 'admin', 'superadmin'].includes(req.body.role)) throw new ValidationError('Invalid user role');
+      if (!['asset_user', 'service_technician', 'employee', 'department_head', 'asset_manager', 'auditor', 'admin', 'superadmin'].includes(req.body.role)) throw new ValidationError('Invalid user role');
       if (user._id.equals(req.user._id) && req.body.role !== 'superadmin') throw new ValidationError('You cannot remove your own superadmin role');
       user.role = req.body.role;
       if (req.body.menuAccess === undefined) {

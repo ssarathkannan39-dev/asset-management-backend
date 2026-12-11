@@ -23,6 +23,7 @@ const institutionSchema = new mongoose.Schema(
       timezone: { type: String, default: 'Asia/Kolkata' },
     },
     configuration: {
+      auditIntervalDays: { type: Number, min: 1, max: 3650, default: 90 },
       ticketCategories: { type: [String], default: [] },
       supportGroups: { type: [String], default: [] },
       slaRules: {

@@ -25,7 +25,7 @@ try {
 // GET /api/dashboard/summary
 exports.getSummary = async (req, res, next) => {
   try {
-    const assetScope = scopeInstitution(req, {});
+    const assetScope = { ...scopeInstitution(req, {}), status: { $ne: 'deleted' } };
     const assetAggregationScope = { ...assetScope };
     if (assetAggregationScope.institution) {
       assetAggregationScope.institution = new mongoose.Types.ObjectId(assetAggregationScope.institution);
@@ -41,7 +41,7 @@ exports.getSummary = async (req, res, next) => {
       License.countDocuments(institutionScope),
       Accessory.countDocuments(institutionScope),
       Consumable.countDocuments(institutionScope),
-      User.countDocuments({ ...institutionScope, active: true }),
+      User.countDocuments({ ...institutionScope, active: true, deletedAt: null }),
       Asset.aggregate([{ $match: assetAggregationScope }, { $group: { _id: '$category', count: { $sum: 1 } } }, { $sort: { count: -1 } }]),
     ]);
 

@@ -29,7 +29,11 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true, minlength: 8, select: false },
     passwordResetTokenHash: { type: String, select: false, default: null },
     passwordResetExpires: { type: Date, select: false, default: null },
-    role: { type: String, enum: ['asset_user', 'service_technician', 'admin', 'superadmin'], default: 'admin' },
+    role: {
+      type: String,
+      enum: ['asset_user', 'service_technician', 'employee', 'department_head', 'asset_manager', 'auditor', 'admin', 'superadmin'],
+      default: 'admin',
+    },
     institution: { type: mongoose.Schema.Types.ObjectId, ref: 'Institution', default: null },
     institutions: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Institution' }],
     menuAccess: { type: [String], default: [] },

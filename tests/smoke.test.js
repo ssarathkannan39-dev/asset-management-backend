@@ -249,7 +249,7 @@ test('readiness endpoint reports database disconnection', async () => {
   assert.equal(response.status, 503);
   assert.deepEqual(response.body, {
     status: 'not_ready',
-    checks: { database: 'disconnected' },
+    checks: { database: 'disconnected', redis: 'not_configured' },
   });
 });
 
@@ -796,7 +796,10 @@ test('report queries include the active tenant scope', async () => {
     Asset.find = originalFind;
   }
 
-  assert.deepEqual(seenFilter, { institution: '64f8ff7f2e7f6d0012345678' });
+  assert.deepEqual(seenFilter, {
+    institution: '64f8ff7f2e7f6d0012345678',
+    status: { $ne: 'deleted' },
+  });
 });
 
 test('workflow reports preserve tenant scope and the requested workflow type', async () => {

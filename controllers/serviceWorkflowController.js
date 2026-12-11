@@ -3,9 +3,10 @@ const ApprovalRequest = require('../models/ApprovalRequest');
 const Institution = require('../models/Institution');
 const User = require('../models/User');
 const { scopeInstitution } = require('../utils/institutionScope');
-const { ForbiddenError, NotFoundError, ValidationError, ConflictError } = require('../utils/errors');
+const { ForbiddenError, NotFoundError, ValidationError, ConflictError, UnauthorizedError } = require('../utils/errors');
 const asyncHandler = require('../utils/asyncHandler');
 const { recordAudit } = require('../utils/audit');
+const { issueCredential, hashCredentialId } = require('../middleware/verifySignedIntegration');
 
 const STATUS_BY_TYPE = {
   tasks: ['open', 'in_progress', 'blocked', 'completed', 'cancelled'],
@@ -153,4 +154,66 @@ const update = (workflowType) => asyncHandler(async (req, res) => {
   res.json(record);
 });
 
-module.exports = { list, create, update, STATUS_BY_TYPE };
+const issueDeploymentCallback = asyncHandler(async (req, res) => {
+  const record = await ServiceWorkflowRecord.findOne({
+    _id: req.params.id,
+    workflowType: 'deployment-tracking',
+    ...scopeInstitution(req, {}),
+  });
+  if (!record) throw new NotFoundError('Deployment record not found');
+  const credential = issueCredential('DEPLOYMENT_CALLBACK_SIGNING_SECRET');
+  record.callbackCredentialHash = credential.credentialIdHash;
+  record.callbackLastRequestAt = null;
+  await record.save();
+  res.status(201).json({
+    credentialId: credential.credentialId,
+    credentialSecret: credential.credentialSecret,
+    signature: 'HMAC-SHA256 over "<timestamp>.<exact request body bytes>"',
+    headers: ['X-Credential-Id', 'X-Timestamp', 'X-Signature'],
+  });
+});
+
+const updateDeploymentStatusCallback = asyncHandler(async (req, res) => {
+  const record = await ServiceWorkflowRecord.findOne({
+    workflowType: 'deployment-tracking',
+    callbackCredentialHash: hashCredentialId(req.integrationCredentialId),
+  }).select('+callbackCredentialHash +callbackLastRequestAt');
+  if (!record) throw new UnauthorizedError('Deployment callback credential has been revoked or is unknown');
+  if (record.callbackLastRequestAt && record.callbackLastRequestAt >= req.integrationTimestamp) {
+    throw new ConflictError('This deployment callback has already been processed');
+  }
+  const institution = await Institution.findById(record.institution).select('status disabledModules').lean();
+  if (!institution || institution.status !== 'active' || institution.disabledModules?.includes('deployment-tracking')) {
+    throw new ForbiddenError('Deployment tracking is not enabled for this institution');
+  }
+
+  const historyEntry = {
+    status: req.body.status,
+    note: req.body.note || 'Status reported by deployment integration',
+    source: 'integration',
+    changedAt: new Date(),
+  };
+  const updated = await ServiceWorkflowRecord.findOneAndUpdate(
+    {
+      _id: record._id,
+      callbackCredentialHash: hashCredentialId(req.integrationCredentialId),
+      $or: [
+        { callbackLastRequestAt: null },
+        { callbackLastRequestAt: { $lt: req.integrationTimestamp } },
+      ],
+    },
+    {
+      $set: {
+        status: req.body.status,
+        callbackLastRequestAt: req.integrationTimestamp,
+        ...(req.body.note !== undefined ? { resolution: req.body.note } : {}),
+      },
+      $push: { history: historyEntry },
+    },
+    { new: true, runValidators: true },
+  );
+  if (!updated) throw new ConflictError('A newer deployment callback was already processed');
+  res.json({ id: updated._id, status: updated.status, updatedAt: updated.updatedAt });
+});
+
+module.exports = { list, create, update, issueDeploymentCallback, updateDeploymentStatusCallback, STATUS_BY_TYPE };
