@@ -51,20 +51,21 @@ const userSchema = new mongoose.Schema(
     avatar: { type: String },
     preferences: {
       theme: { type: String, enum: ['royal', 'midnight'], default: 'royal' },
+      locale: { type: String, enum: ['en', 'hi', 'ta'], default: 'en' },
       soundEffects: { type: Boolean, default: true },
       confetti: { type: Boolean, default: true },
     },
     active: { type: Boolean, default: true },
     deletedAt: { type: Date, default: null },
+    scheduledPurgeAt: { type: Date, default: null, select: false },
     refreshTokenVersion: { type: Number, default: 0 },
   },
   { timestamps: true }
 );
 
-userSchema.pre('save', async function hashPassword(next) {
-  if (!this.isModified('password')) return next();
+userSchema.pre('save', async function hashPassword() {
+  if (!this.isModified('password')) return;
   this.password = await bcrypt.hash(this.password, 12);
-  next();
 });
 
 userSchema.methods.comparePassword = function comparePassword(candidate) {
@@ -82,6 +83,13 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
       return group?.modules || [];
     })
     : [];
+  const groupPermissions = Array.isArray(this.permissionGroups)
+    ? this.permissionGroups.flatMap((group) => {
+      const groupInstitutionId = group?.institution?._id?.toString?.() || group?.institution?.toString?.();
+      if (!activeInstitutionId || !groupInstitutionId || groupInstitutionId !== activeInstitutionId) return [];
+      return group?.permissions || [];
+    })
+    : [];
 
   return {
     id: this._id,
@@ -92,6 +100,7 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
     institutions,
     menuAccess: this.menuAccess || [],
     groupModules: [...new Set(groupModules)],
+    groupPermissions: [...new Set(groupPermissions)],
     active: this.active,
     deletedAt: this.deletedAt,
     location: this.location,

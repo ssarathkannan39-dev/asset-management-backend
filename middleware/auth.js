@@ -64,6 +64,21 @@ function requireRole(...roles) {
   };
 }
 
+function requirePermission(permission, defaultRoles = []) {
+  return (req, res, next) => {
+    if (req.apiToken) return next(new ForbiddenError('API tokens cannot access permission-restricted actions'));
+    if (!req.user) return next(new UnauthorizedError('Authentication required'));
+    if (req.user.role === 'superadmin' || defaultRoles.includes(req.user.role)) return next();
+    const institutionId = req.user.institution?._id?.toString?.() || req.user.institution?.toString?.();
+    const granted = (req.user.permissionGroups || []).some((group) => {
+      const groupInstitution = group?.institution?._id?.toString?.() || group?.institution?.toString?.();
+      return groupInstitution === institutionId && (group.permissions || []).includes(permission);
+    });
+    if (!granted) return next(new ForbiddenError(`Missing required permission: ${permission}`));
+    next();
+  };
+}
+
 function requireInstitution(req, res, next) {
   if (!req.user) return next(new UnauthorizedError('Authentication required'));
   if (req.user.role === 'superadmin') return next();
@@ -77,4 +92,4 @@ function requireInstitution(req, res, next) {
   next();
 }
 
-module.exports = { requireAuth, requireRole, requireInstitution };
+module.exports = { requireAuth, requireRole, requirePermission, requireInstitution };

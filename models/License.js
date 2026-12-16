@@ -68,5 +68,6 @@ licenseSchema.set('toObject', { virtuals: true });
 licenseSchema.set('toJSON', { virtuals: true });
 
 licenseSchema.index({ name: 'text', vendor: 'text' });
+licenseSchema.index({ institution: 1, expirationDate: 1 });
 
 module.exports = mongoose.model('License', licenseSchema);

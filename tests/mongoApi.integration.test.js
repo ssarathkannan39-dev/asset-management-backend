@@ -433,6 +433,7 @@ test('Mongo-backed API contracts, auth, tenant access, CRUD, files, dashboard, a
 
   const deleted = await request(app).delete(`/api/assets/${assetId}`)
     .set('Authorization', `Bearer ${sessionA.token}`);
-  assert.equal(deleted.status, 204);
-  assert.equal(await Asset.exists({ _id: assetId }), null);
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.body.asset.status, 'deleted');
+  assert.ok(await Asset.exists({ _id: assetId, deletedAt: { $ne: null } }));
 });

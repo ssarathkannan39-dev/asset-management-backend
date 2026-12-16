@@ -52,7 +52,7 @@ exports.update = asyncHandler(async (req, res) => {
   const institution = await Institution.findByIdAndUpdate(
     institutionId,
     { $set: updates },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   ).select('configuration');
   if (!institution) throw new NotFoundError('Institution not found');
   await recordAudit({

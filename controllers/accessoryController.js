@@ -128,7 +128,7 @@ exports.updateAccessory = async (req, res, next) => {
     const accessory = await Accessory.findOneAndUpdate(
       { _id: req.params.id, ...scopeInstitution(req, {}) },
       updates,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!accessory) return res.status(404).json({ message: 'Accessory not found' });
     res.json(accessory);
@@ -190,7 +190,7 @@ exports.checkoutAccessory = async (req, res, next) => {
           },
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!accessory) {
@@ -227,7 +227,7 @@ exports.checkinAccessory = async (req, res, next) => {
           'checkouts.$.updatedAt': now,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!accessory) {
       const existing = await Accessory.findOne({ _id: req.params.id, ...scopeInstitution(req, {}) })

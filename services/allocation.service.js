@@ -25,6 +25,7 @@ async function allocateInSession(session, {
   conditionOut,
   notes,
   acceptanceStatus = 'not_required',
+  acceptanceTerms = '',
 }) {
   const asset = await Asset.findOne({ _id: assetId, institution }).session(session);
   if (!asset) throw new NotFoundError('Asset not found');
@@ -43,6 +44,7 @@ async function allocateInSession(session, {
     notes,
     status: 'assigned',
     acceptanceStatus,
+    acceptanceTerms: acceptanceStatus === 'pending' ? acceptanceTerms : '',
   }], { session });
 
   asset.status = 'assigned';

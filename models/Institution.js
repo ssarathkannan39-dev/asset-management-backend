@@ -55,10 +55,12 @@ const institutionSchema = new mongoose.Schema(
         weekStartsOn: { type: Number, min: 0, max: 6, default: 1 },
         defaultDashboard: { type: String, enum: ['operations', 'personal'], default: 'operations' },
         requireAssetAcceptance: { type: Boolean, default: false },
+        assetAcceptanceTerms: { type: String, trim: true, maxlength: 10000, default: '' },
       },
       notificationSettings: {
         alertEmails: { type: [String], default: [] },
         warrantyReminderDays: { type: [Number], default: [90, 60, 30, 7] },
+        licenseReminderDays: { type: [Number], default: [90, 60, 30, 7] },
       },
       assetTag: {
         prefix: { type: String, trim: true, maxlength: 20, default: 'AST-' },

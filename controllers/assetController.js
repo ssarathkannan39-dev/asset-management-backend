@@ -2,6 +2,7 @@ const QRCode = require('qrcode');
 const Asset = require('../models/Asset');
 const Assignment = require('../models/Assignment');
 const Maintenance = require('../models/Maintenance');
+const AuditLog = require('../models/AuditLog');
 const Institution = require('../models/Institution');
 const Vendor = require('../models/Vendor');
 const { nextAssetTag } = require('../utils/assetTag');
@@ -169,6 +170,16 @@ const warrantyReminders = asyncHandler(async (req, res) => {
 });
 
 const getById = asyncHandler(async (req, res) => {
+  if (req.limitedAssetRead) {
+    const { asset, assignment } = req.limitedAssetRead;
+    const value = asset.toObject();
+    const safeAsset = Object.fromEntries(['_id', 'assetTag', 'name', 'category', 'brand', 'model', 'serialNumber', 'status', 'location', 'purchaseDate', 'warrantyExpiry']
+      .filter((key) => value[key] !== undefined)
+      .map((key) => [key, value[key]]));
+    const assignmentValue = assignment.toObject();
+    for (const field of ['checkedOutBy', 'checkedInBy', 'acceptanceSigner', 'acceptanceSignatureHash']) delete assignmentValue[field];
+    return res.json({ asset: safeAsset, assignmentHistory: [assignmentValue], maintenanceHistory: [], limitedView: true });
+  }
   const asset = await Asset.findById(req.params.id).populate('currentAssignment');
   if (!asset) throw new NotFoundError('Asset not found');
   await ensureTenantAccess(req, asset);
@@ -176,12 +187,13 @@ const getById = asyncHandler(async (req, res) => {
     throw new NotFoundError('Asset not found');
   }
 
-  const [assignmentHistory, maintenanceHistory] = await Promise.all([
+  const [assignmentHistory, maintenanceHistory, activityHistory] = await Promise.all([
     Assignment.find({ asset: asset._id, institution: asset.institution }).sort('-checkoutDate'),
     Maintenance.find({ asset: asset._id, institution: asset.institution }).sort('-createdAt'),
+    AuditLog.find({ institution: asset.institution, entityType: 'Asset', entityId: asset._id }).sort('-createdAt').limit(200).lean(),
   ]);
 
-  res.json({ asset, assignmentHistory, maintenanceHistory });
+  res.json({ asset, assignmentHistory, maintenanceHistory, activityHistory });
 });
 
 const sanitizeAssetForScan = (asset) => {

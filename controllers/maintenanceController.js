@@ -115,6 +115,7 @@ exports.createMaintenanceRecord = async (req, res, next) => {
 
     // Reflect an active repair on the asset itself; leave 'Scheduled'/future inspections alone.
     if (['Open', 'In Progress'].includes(record.status)) {
+      if (asset.status !== 'in_maintenance') asset.maintenancePreviousStatus = asset.status;
       asset.status = 'in_maintenance';
       await asset.save();
     }
@@ -161,10 +162,14 @@ exports.updateMaintenanceRecord = async (req, res, next) => {
         _id: { $ne: record._id },
       });
       if (!stillOpen && record.asset.status === 'in_maintenance') {
-        record.asset.status = 'available';
+        record.asset.status = record.asset.maintenancePreviousStatus && !['in_maintenance', 'assigned', 'archived', 'deleted'].includes(record.asset.maintenancePreviousStatus)
+          ? record.asset.maintenancePreviousStatus
+          : 'available';
+        record.asset.maintenancePreviousStatus = null;
         await record.asset.save();
       }
     } else if (record.asset && ['Open', 'In Progress'].includes(record.status)) {
+      if (record.asset.status !== 'in_maintenance') record.asset.maintenancePreviousStatus = record.asset.status;
       record.asset.status = 'in_maintenance';
       await record.asset.save();
     }

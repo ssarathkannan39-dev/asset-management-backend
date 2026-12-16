@@ -42,7 +42,7 @@ exports.revoke = asyncHandler(async (req, res) => {
   const record = await ApiToken.findOneAndUpdate(
     { _id: req.params.id, user: req.user._id, institution, revokedAt: null },
     { $set: { revokedAt: new Date() } },
-    { new: true },
+    { returnDocument: 'after' },
   ).select('_id name');
   if (!record) throw new NotFoundError('Active API token not found');
   await recordAudit({ req, action: 'delete', entityType: 'ApiToken', entityId: record._id, entityLabel: record.name });
