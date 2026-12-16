@@ -38,6 +38,9 @@ const endpointCollectorRoutes = require('./routes/endpointCollectorRoutes');
 const deploymentCallbackRoutes = require('./routes/deploymentCallbackRoutes');
 const approvalRoutes = require('./routes/approvalRoutes');
 const setupRoutes = require('./routes/setupRoutes');
+const adminToolsRoutes = require('./routes/adminToolsRoutes');
+const permissionGroupRoutes = require('./routes/permissionGroupRoutes');
+const apiTokenRoutes = require('./routes/apiTokenRoutes');
 const ticketRoutes = require('./routes/ticketRoutes');
 const createServiceWorkflowRoutes = require('./routes/serviceWorkflowRoutes');
 const { requireEnabledModule } = require('./controllers/moduleController');
@@ -135,6 +138,9 @@ app.get('/api/ready', (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/modules', moduleRoutes);
+app.use('/api/admin-tools', adminToolsRoutes);
+app.use('/api/permission-groups', requireAuth, requireEnabledModule('settings'), permissionGroupRoutes);
+app.use('/api/api-tokens', apiTokenRoutes);
 app.use('/api/endpoint-collector', endpointCollectorRoutes);
 app.use('/api/deployment-callbacks', deploymentCallbackRoutes);
 

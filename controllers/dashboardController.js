@@ -5,6 +5,8 @@ const Accessory = require('../models/Accessory');
 const Consumable = require('../models/Consumable');
 const License = require('../models/License');
 const User = require('../models/User');
+const Ticket = require('../models/Ticket');
+const Institution = require('../models/Institution');
 const { scopeInstitution } = require('../utils/institutionScope');
 
 // These two are optional — comment out the relevant block below if you don't have them yet.
@@ -32,8 +34,17 @@ exports.getSummary = async (req, res, next) => {
     }
     const assignmentScope = scopeInstitution(req, {});
     const institutionScope = scopeInstitution(req, {});
+    const institutionId = institutionScope.institution;
+    const institution = institutionId
+      ? await Institution.findById(institutionId).select('disabledModules').lean()
+      : null;
+    const ticketDashboardEnabled = !institution?.disabledModules?.includes('tickets');
+    const ticketAggregationScope = { ...institutionScope };
+    if (ticketAggregationScope.institution) {
+      ticketAggregationScope.institution = new mongoose.Types.ObjectId(ticketAggregationScope.institution);
+    }
 
-    const [totalAssets, statusAgg, activeAssignments, overdueAssignments, totalLicenses, totalAccessories, totalConsumables, totalPeople, categoryAgg] = await Promise.all([
+    const [totalAssets, statusAgg, activeAssignments, overdueAssignments, totalLicenses, totalAccessories, totalConsumables, totalPeople, categoryAgg, ticketStatusAgg] = await Promise.all([
       Asset.countDocuments(assetScope),
       Asset.aggregate([{ $match: assetAggregationScope }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
       Assignment.countDocuments({ ...assignmentScope, status: 'assigned' }),
@@ -43,12 +54,24 @@ exports.getSummary = async (req, res, next) => {
       Consumable.countDocuments(institutionScope),
       User.countDocuments({ ...institutionScope, active: true, deletedAt: null }),
       Asset.aggregate([{ $match: assetAggregationScope }, { $group: { _id: '$category', count: { $sum: 1 } } }, { $sort: { count: -1 } }]),
+      ticketDashboardEnabled
+        ? Ticket.aggregate([
+          { $match: ticketAggregationScope },
+          { $group: { _id: '$status', count: { $sum: 1 } } },
+        ])
+        : Promise.resolve([]),
     ]);
 
     const byStatus = statusAgg.reduce((acc, s) => {
       acc[s._id || 'Unspecified'] = s.count;
       return acc;
     }, {});
+    const ticketsByStatus = ['open', 'in_progress', 'waiting', 'resolved', 'closed']
+      .reduce((counts, status) => {
+        counts[status] = ticketStatusAgg.find((item) => item._id === status)?.count || 0;
+        return counts;
+      }, {});
+    const openTickets = ticketsByStatus.open + ticketsByStatus.in_progress + ticketsByStatus.waiting;
 
     let maintenanceDue = null;
     if (Maintenance) {
@@ -65,6 +88,9 @@ exports.getSummary = async (req, res, next) => {
       activeAssignments,
       overdueAssignments,
       maintenanceDue,
+      ticketDashboardEnabled,
+      openTickets,
+      ticketsByStatus,
       totals: { licenses: totalLicenses, accessories: totalAccessories, consumables: totalConsumables, people: totalPeople },
       byCategory: categoryAgg.reduce((acc, item) => { acc[item._id || 'Other'] = item.count; return acc; }, {}),
     });

@@ -879,10 +879,12 @@ test('document file resolver rejects paths outside the upload directory', async 
 
 test('asset import ignores attacker-controlled storage and tenant fields', async () => {
   const Asset = require('../models/Asset');
+  const Institution = require('../models/Institution');
   const importController = require('../controllers/importController');
   const originalSave = Asset.prototype.save;
   const originalFind = Asset.find;
   const originalAggregate = Asset.aggregate;
+  const originalFindInstitutionById = Institution.findById;
   const institutionId = '64f8ff7f2e7f6d0012345678';
   let responseBody;
 
@@ -892,6 +894,10 @@ test('asset import ignores attacker-controlled storage and tenant fields', async
     lean: async () => [],
   });
   Asset.aggregate = async () => [{ numericSuffix: 0 }];
+  Institution.findById = () => ({
+    select() { return this; },
+    lean: async () => ({ configuration: { assetTag: { prefix: 'AST-', digits: 6, nextNumber: 1 } } }),
+  });
 
   try {
     await importController.importAssets(
@@ -920,6 +926,7 @@ test('asset import ignores attacker-controlled storage and tenant fields', async
     Asset.prototype.save = originalSave;
     Asset.find = originalFind;
     Asset.aggregate = originalAggregate;
+    Institution.findById = originalFindInstitutionById;
   }
 
   const [asset] = responseBody.assets;

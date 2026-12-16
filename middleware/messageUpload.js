@@ -22,7 +22,7 @@ const upload = multer({
         { path: 'files', message: 'Use PDF, image, text, Word, or Excel files.' },
       ]));
     }
-    callback(null, true);
+    callback(null, true);     
   },
 }).array('files', 5);
 

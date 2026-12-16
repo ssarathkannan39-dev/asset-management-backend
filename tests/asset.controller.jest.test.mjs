@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const Asset = require('../models/Asset');
+const Institution = require('../models/Institution');
 const Vendor = require('../models/Vendor');
 const assetTagUtils = require('../utils/assetTag');
 const auditUtils = require('../utils/audit');
@@ -39,6 +40,11 @@ afterEach(() => {
 beforeEach(() => {
   assetTagUtils.nextAssetTag.mockResolvedValue('AST-000042');
   auditUtils.recordAudit.mockResolvedValue(undefined);
+  jest.spyOn(Institution, 'findById').mockReturnValue({
+    select: jest.fn().mockResolvedValue({
+      configuration: { assetCategories: Asset.CATEGORIES, assetCustomFields: [] },
+    }),
+  });
 });
 
 afterAll(() => {
@@ -135,6 +141,51 @@ describe('asset controller', () => {
     }));
     expect(res.status).toHaveBeenCalledWith(201);
     expect(res.json).toHaveBeenCalledWith({ asset: savedAsset });
+  });
+
+  it('rejects categories and custom fields not configured for the institution', async () => {
+    const select = jest.fn().mockResolvedValue({
+      configuration: {
+        assetCategories: ['Laptop'],
+        assetCustomFields: [{ key: 'purchaseOrder', label: 'Purchase order', type: 'text', required: true, options: [] }],
+      },
+    });
+    Institution.findById.mockReturnValueOnce({ select });
+    const save = jest.spyOn(Asset.prototype, 'save');
+    const { next: invalidCategoryNext } = await run(controller.create, {
+      user: { _id: userId, role: 'admin', institution: institutionId },
+      body: { name: 'Test device', category: 'Unknown' },
+      query: {},
+    });
+    expect(invalidCategoryNext).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'ValidationError',
+      message: 'Choose a configured asset category',
+    }));
+    expect(save).not.toHaveBeenCalled();
+
+    Institution.findById.mockReturnValueOnce({ select });
+    const { next: invalidFieldNext } = await run(controller.create, {
+      user: { _id: userId, role: 'admin', institution: institutionId },
+      body: { name: 'Test device', category: 'Laptop', customFields: { unknown: 'value' } },
+      query: {},
+    });
+    expect(invalidFieldNext).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'ValidationError',
+      message: 'Unknown custom asset field: unknown',
+    }));
+    expect(save).not.toHaveBeenCalled();
+
+    Institution.findById.mockReturnValueOnce({ select });
+    const { next: missingRequiredFieldNext } = await run(controller.create, {
+      user: { _id: userId, role: 'admin', institution: institutionId },
+      body: { name: 'Test device', category: 'Laptop' },
+      query: {},
+    });
+    expect(missingRequiredFieldNext).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'ValidationError',
+      message: 'Purchase order is required',
+    }));
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('passes duplicate-key save errors to the error middleware without auditing', async () => {

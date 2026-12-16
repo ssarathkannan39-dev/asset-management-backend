@@ -14,6 +14,7 @@ const { recordAudit } = require('../utils/audit');
 const notifications = require('../utils/notifications');
 const logger = require('../utils/logger');
 const asyncHandler = require('../utils/asyncHandler');
+const { authenticateLdap, isLdapEnabled } = require('../services/ldapAuthentication');
 
 const REFRESH_COOKIE = 'refresh_token';
 const cookieOpts = () => ({
@@ -98,18 +99,19 @@ const register = asyncHandler(async (req, res) => {
 
 const login = asyncHandler(async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
-  const { password, institutionId } = req.body;
-  let user = await User.findOne({ email, deletedAt: null }).select('+password');
+  const { password, institutionId, authSource = 'local' } = req.body;
+  const user = await User.findOne({ email, deletedAt: null }).select('+password');
+  req.institution = user?.institution || null;
+  const authenticated = authSource === 'ldap'
+    ? await authenticateLdap(email, password)
+    : Boolean(user && await user.comparePassword(password));
 
-  if (typeof user?.populate === 'function') {
-    user = await user.populate('institution institutions');
-  }
-
-  if (!user || !(await user.comparePassword(password))) {
+  if (!user || !authenticated) {
     await recordAudit({ req, action: 'login_failed', entityType: 'Auth', entityLabel: email });
     throw new UnauthorizedError('Invalid email or password');
   }
   if (!user.active) throw new UnauthorizedError('Account is disabled');
+  if (typeof user.populate === 'function') await user.populate('institution institutions permissionGroups');
 
   const { institution, institutions } = await resolveUserInstitution(user, institutionId);
   user.institution = institution ? institution._id : null;
@@ -126,6 +128,10 @@ const login = asyncHandler(async (req, res) => {
   await recordAudit({ req, action: 'login', entityType: 'Auth', entityId: user._id, entityLabel: user.email });
 
   res.json({ accessToken, user: user.toSafeJSON() });
+});
+
+const ldapStatus = asyncHandler(async (req, res) => {
+  res.json({ enabled: isLdapEnabled() });
 });
 
 const requestPasswordReset = asyncHandler(async (req, res) => {
@@ -209,7 +215,7 @@ const refresh = asyncHandler(async (req, res) => {
 
   let user = await User.findById(payload.sub);
   if (typeof user?.populate === 'function') {
-    user = await user.populate('institution institutions');
+    user = await user.populate('institution institutions permissionGroups');
   }
 
   if (!user || user.deletedAt || !user.active || user.refreshTokenVersion !== payload.v) {
@@ -259,7 +265,7 @@ const switchInstitution = asyncHandler(async (req, res) => {
 });
 
 const listUserInstitutions = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.user._id).populate('institution institutions');
+  const user = await User.findById(req.user._id).populate('institution institutions permissionGroups');
   const institutions = (user.institutions || []).length ? user.institutions : (user.institution ? [user.institution] : []);
   res.json({ institutions: institutions.map((institution) => ({
     id: institution?._id || institution,
@@ -296,7 +302,7 @@ const logout = asyncHandler(async (req, res) => {
 });
 
 const me = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.user._id).populate('institution institutions');
+  const user = await User.findById(req.user._id).populate('institution institutions permissionGroups');
   res.json({ user: user.toSafeJSON() });
 });
 
@@ -329,5 +335,17 @@ const updateProfile = asyncHandler(async (req, res) => {
   res.json({ user: req.user.toSafeJSON() });
 });
 
-module.exports = { register, login, requestPasswordReset, resetPassword, refresh, logout, me, updateProfile,
-_resolveUserInstitution: resolveUserInstitution, switchInstitution, listUserInstitutions };
+module.exports = {
+  register,
+  login,
+  ldapStatus,
+  requestPasswordReset,
+  resetPassword,
+  refresh,
+  logout,
+  me,
+  updateProfile,
+  _resolveUserInstitution: resolveUserInstitution,
+  switchInstitution,
+  listUserInstitutions,
+};

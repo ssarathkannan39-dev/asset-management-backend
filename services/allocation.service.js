@@ -12,7 +12,7 @@ async function inTransaction(operation) {
     });
     return result;
   } finally {
-    await session.endSession();
+    await session.endSession();    
   }
 }
 
@@ -24,6 +24,7 @@ async function allocateInSession(session, {
   dueDate,
   conditionOut,
   notes,
+  acceptanceStatus = 'not_required',
 }) {
   const asset = await Asset.findOne({ _id: assetId, institution }).session(session);
   if (!asset) throw new NotFoundError('Asset not found');
@@ -41,6 +42,7 @@ async function allocateInSession(session, {
     conditionOut,
     notes,
     status: 'assigned',
+    acceptanceStatus,
   }], { session });
 
   asset.status = 'assigned';
@@ -113,6 +115,7 @@ async function transferAssignment({
   institution,
   transferredBy,
   assignedTo,
+  acceptanceStatus = 'not_required',
 }) {
   if (!assignedTo?.name?.trim()) throw new ValidationError('assignedTo.name is required');
 
@@ -130,6 +133,8 @@ async function transferAssignment({
       transferredBy,
     });
     assignment.assignedTo = assignedTo;
+    assignment.acceptanceStatus = acceptanceStatus;
+    assignment.acceptedAt = null;
     await assignment.save({ session });
     return assignment;
   });

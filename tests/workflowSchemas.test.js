@@ -65,6 +65,28 @@ test('ticket, license and institution setup schemas enforce supported configurat
     approvalPolicies: [{ requestType: 'change', approverRoles: ['admin', 'superadmin'] }],
     businessHours: { timezone: 'UTC', workingDays: [1, 2, 3, 4, 5], startTime: '09:00', endTime: '17:00', holidays: [] },
   }).success, true);
+  assert.equal(institutionConfigurationSchema.safeParse({
+    assetCategories: ['Laptop', 'Workstation'],
+    assetModels: ['Model X'],
+    assetStatusLabels: [{ status: 'available', label: 'Ready to deploy' }],
+    assetCustomFields: [{ key: 'purchaseOrder', label: 'Purchase order', type: 'text', required: true }],
+  }).success, true);
+  assert.equal(institutionConfigurationSchema.safeParse({
+    assetStatusLabels: [
+      { status: 'available', label: 'Ready' },
+      { status: 'available', label: 'In stock' },
+    ],
+  }).success, false);
+  assert.equal(institutionConfigurationSchema.safeParse({
+    assetCustomFields: [{ key: 'owner', label: 'Owner', type: 'select', options: [] }],
+  }).success, false);
+  assert.equal(institutionConfigurationSchema.safeParse({
+    assetCustomFields: [
+      { key: 'serial', label: 'Serial', type: 'text' },
+      { key: 'serial', label: 'Secondary serial', type: 'text' },
+    ],
+  }).success, false);
+  assert.equal(require('../utils/schemas').createAssetSchema.safeParse({ name: 'GPU', category: 'Graphics Card' }).success, true);
 });
 
 test('consumable issues require a positive integer quantity and default it to one', () => {

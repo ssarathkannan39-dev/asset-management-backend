@@ -30,7 +30,7 @@ describe('Asset model', () => {
     });
   });
 
-  it('enforces category and status enums', async () => {
+  it('allows institution-defined categories while preserving lifecycle status validation', async () => {
     const asset = new Asset(validAsset({ category: 'Appliance', status: 'pending' }));
     let validationError;
 
@@ -40,7 +40,7 @@ describe('Asset model', () => {
       validationError = error;
     }
 
-    expect(validationError.errors.category.kind).toBe('enum');
+    expect(validationError.errors.category).toBeUndefined();
     expect(validationError.errors.status.kind).toBe('enum');
   });
 
@@ -53,6 +53,16 @@ describe('Asset model', () => {
     expect(asset.currentAssignment).toBeNull();
     expect(asset.documents).toEqual([]);
     expect(asset.purchaseCost).toBe(0);
+  });
+
+  it('stores dynamic custom field values as asset data', async () => {
+    const asset = new Asset(validAsset({
+      category: 'Workstation',
+      customFields: { purchaseOrder: 'PO-481', monitored: true },
+    }));
+
+    await expect(asset.validate()).resolves.toBeUndefined();
+    expect(asset.toJSON().customFields).toEqual({ purchaseOrder: 'PO-481', monitored: true });
   });
 
   it('rejects a negative purchase cost', async () => {

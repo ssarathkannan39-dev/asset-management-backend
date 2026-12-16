@@ -57,6 +57,13 @@ const assignmentSchema = new mongoose.Schema(
       default: 'assigned',
       index: true,
     },
+    acceptanceStatus: {
+      type: String,
+      enum: ['not_required', 'pending', 'accepted'],
+      default: 'not_required',
+      index: true,
+    },
+    acceptedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

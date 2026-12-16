@@ -49,6 +49,7 @@ function discoverApiRoutes() {
 function expectedUnauthenticatedStatus(route) {
   if (route.path === '/api/health') return [200];
   if (route.path === '/api/ready') return [200, 503];
+  if (route.path === '/api/auth/ldap-status') return [200];
   if (route.path === '/api/endpoint-collector/snapshot') return [401, 503];
   if (route.path === '/api/deployment-callbacks/status') return [401, 503];
   if (['/api/auth/login', '/api/auth/forgot-password', '/api/auth/reset-password'].includes(route.path)) return [400];

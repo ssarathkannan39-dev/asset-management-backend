@@ -1,6 +1,6 @@
 const QRCode = require('qrcode');
 const Asset = require('../models/Asset');
-const { nextAssetTag } = require('../utils/assetTag');
+const { getNextAssetTagDetails } = require('../utils/assetTag');
 const { CATEGORIES, STATUSES } = require('../models/Asset');
 const { ValidationError, ConflictError, ForbiddenError } = require('../utils/errors');
 const { scopeInstitution } = require('../utils/institutionScope');
@@ -78,18 +78,17 @@ exports.importAssets = async (req, res, next) => {
     }
 
     importStage = 'allocate_asset_tags';
-    const firstGeneratedTag = await nextAssetTag({ institutionId });
-    const firstGeneratedNumber = Number(firstGeneratedTag.slice('AST-'.length));
-    if (!Number.isSafeInteger(firstGeneratedNumber) || firstGeneratedNumber < 1) {
+    const tagSequence = await getNextAssetTagDetails({ institutionId });
+    if (!Number.isSafeInteger(tagSequence.nextNumber) || tagSequence.nextNumber < 1) {
       throw new Error('Could not allocate a valid asset tag sequence');
     }
 
-    let nextGeneratedNumber = firstGeneratedNumber;
+    let nextGeneratedNumber = tagSequence.nextNumber;
     for (const importedFields of preparedRecords) {
       if (importedFields.assetTag) continue;
       let candidate;
       do {
-        candidate = `AST-${String(nextGeneratedNumber).padStart(6, '0')}`;
+        candidate = `${tagSequence.prefix}${String(nextGeneratedNumber).padStart(tagSequence.digits, '0')}`;
         nextGeneratedNumber += 1;
       } while (requestedTags.has(candidate));
       requestedTags.add(candidate);

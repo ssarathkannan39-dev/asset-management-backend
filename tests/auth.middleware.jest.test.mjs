@@ -64,7 +64,7 @@ describe('authentication middleware', () => {
     await requireAuth(req, {}, next);
 
     expect(findById).toHaveBeenCalledWith(user._id);
-    expect(populate).toHaveBeenCalledWith('institution institutions');
+    expect(populate).toHaveBeenCalledWith('institution institutions permissionGroups');
     expect(req.user).toBe(user);
     expect(req.institution).toBe(institution);
     expect(user.institutions).toContain(institution);

@@ -19,6 +19,7 @@ const authLimiter = rateLimit({
 
 router.post('/register', authLimiter, validate(registerSchema), requireAuth, requireRole('superadmin'), authController.register);
 router.post('/login', authLimiter, validate(loginSchema), authController.login);
+router.get('/ldap-status', authController.ldapStatus);
 router.post('/forgot-password', authLimiter, validate(forgotPasswordSchema), authController.requestPasswordReset);
 router.post('/reset-password', authLimiter, validate(resetPasswordSchema), authController.resetPassword);
 router.post('/refresh', authController.refresh);

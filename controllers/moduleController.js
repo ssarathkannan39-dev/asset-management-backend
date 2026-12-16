@@ -71,6 +71,12 @@ const update = asyncHandler(async (req, res) => {
 });
 
 const requireEnabledModule = (key) => asyncHandler(async (req, res, next) => {
+  if (req.apiToken && (req.method !== 'GET' || !req.apiToken.scopes.includes(`${key}:read`))) {
+    throw new ForbiddenError('API token does not have read access to this module');
+  }
+  if (req.apiToken && key === 'assets' && ['asset_user', 'service_technician'].includes(req.user?.role)) {
+    throw new ForbiddenError('This API token role cannot read the institution asset inventory');
+  }
   if (req.user?.role === 'superadmin' && !req.user?.institution) return next();
   const institutionId = getInstitutionId(req);
   if (!institutionId) throw new ForbiddenError('Select an institution to access this module');

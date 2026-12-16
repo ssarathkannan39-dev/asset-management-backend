@@ -2,10 +2,11 @@ const QRCode = require('qrcode');
 const Asset = require('../models/Asset');
 const Assignment = require('../models/Assignment');
 const Maintenance = require('../models/Maintenance');
+const Institution = require('../models/Institution');
 const Vendor = require('../models/Vendor');
 const { nextAssetTag } = require('../utils/assetTag');
 const { recordAudit } = require('../utils/audit');
-const { NotFoundError, ConflictError, ForbiddenError } = require('../utils/errors');
+const { NotFoundError, ConflictError, ForbiddenError, ValidationError } = require('../utils/errors');
 const { scopeInstitution } = require('../utils/institutionScope');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -49,6 +50,70 @@ const ensureTenantAccess = async (req, asset) => {
     throw new ForbiddenError('This institution cannot access that asset');
   }
 };
+
+const validateAssetConfiguration = async (institutionId, values, { requireCustomFields = false } = {}) => {
+  const institution = await Institution.findById(institutionId).select('configuration.assetCategories configuration.assetCustomFields');
+  if (!institution) throw new NotFoundError('Institution not found');
+  const config = institution.configuration || {};
+  const categories = config.assetCategories?.length ? config.assetCategories : Asset.CATEGORIES;
+  if (values.category !== undefined && !categories.includes(values.category)) {
+    throw new ValidationError('Choose a configured asset category');
+  }
+
+  if (values.customFields === undefined && !requireCustomFields) return;
+  const definitions = config.assetCustomFields || [];
+  const allowed = new Map(definitions.map((field) => [field.key, field]));
+  const customFields = values.customFields || {};
+  for (const [key, value] of Object.entries(customFields)) {
+    const field = allowed.get(key);
+    if (!field) throw new ValidationError(`Unknown custom asset field: ${key}`);
+    const validType = field.type === 'number' ? typeof value === 'number'
+      : field.type === 'checkbox' ? typeof value === 'boolean'
+        : typeof value === 'string';
+    if (!validType) throw new ValidationError(`Invalid value for custom field: ${field.label}`);
+    if (field.type === 'date' && value !== '') {
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00.000Z`) : null;
+      if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+        throw new ValidationError(`Enter a valid date for ${field.label}`);
+      }
+    }
+    if (field.type === 'select' && value !== '' && !field.options.includes(value)) {
+      throw new ValidationError(`Choose a configured option for ${field.label}`);
+    }
+  }
+  for (const field of definitions) {
+    if (field.required && (customFields[field.key] === undefined || customFields[field.key] === '' || customFields[field.key] === null)) {
+      throw new ValidationError(`${field.label} is required`);
+    }
+  }
+};
+
+const getConfiguration = asyncHandler(async (req, res) => {
+  const institutionId = normalizeInstitutionId(req.user?.institution);
+  if (!institutionId) {
+    return res.json({
+      configuration: {
+        assetCategories: Asset.CATEGORIES,
+        assetModels: [],
+        assetStatusLabels: [],
+        assetCustomFields: [],
+        assetTag: { prefix: 'AST-', digits: 6, nextNumber: 1 },
+      },
+    });
+  }
+  const institution = await Institution.findById(institutionId).select('configuration');
+  if (!institution) throw new NotFoundError('Institution not found');
+  const configuration = institution.configuration || {};
+  res.json({
+    configuration: {
+      assetCategories: configuration.assetCategories?.length ? configuration.assetCategories : Asset.CATEGORIES,
+      assetModels: configuration.assetModels || [],
+      assetStatusLabels: configuration.assetStatusLabels || [],
+      assetCustomFields: configuration.assetCustomFields || [],
+      assetTag: configuration.assetTag || { prefix: 'AST-', digits: 6, nextNumber: 1 },
+    },
+  });
+});
 
 // GET /api/assets?search=&category=&status=&page=&limit=&sort=
 const list = asyncHandler(async (req, res) => {
@@ -174,6 +239,7 @@ const create = asyncHandler(async (req, res) => {
   if (!institutionId) {
     throw new ForbiddenError('Select an institution before creating assets');
   }
+  await validateAssetConfiguration(institutionId, req.body, { requireCustomFields: true });
   await assertUniqueSerialNumber({ institution: institutionId, serialNumber: req.body.serialNumber });
   const vendor = req.body.vendorId
     ? await Vendor.findOne({ _id: req.body.vendorId, institution: institutionId }).select('name')
@@ -201,6 +267,7 @@ const update = asyncHandler(async (req, res) => {
   const asset = await Asset.findById(req.params.id);
   if (!asset) throw new NotFoundError('Asset not found');
   await ensureTenantAccess(req, asset);
+  await validateAssetConfiguration(asset.institution, req.body);
   await assertUniqueSerialNumber({
     institution: asset.institution,
     serialNumber: req.body.serialNumber === undefined ? asset.serialNumber : req.body.serialNumber,
@@ -340,4 +407,4 @@ const regenerateQr = asyncHandler(async (req, res) => {
   res.json({ qrCode: asset.qrCode });
 });
 
-module.exports = { list, warrantyReminders, getById, getByTag, create, update, remove, restore, archive, unarchive, regenerateQr };
+module.exports = { list, getConfiguration, warrantyReminders, getById, getByTag, create, update, remove, restore, archive, unarchive, regenerateQr };

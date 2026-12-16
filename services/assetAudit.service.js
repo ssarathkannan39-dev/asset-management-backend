@@ -2,32 +2,49 @@ const mongoose = require('mongoose');
 const Asset = require('../models/Asset');
 const AssetAudit = require('../models/AssetAudit');
 const Institution = require('../models/Institution');
-const { ConflictError, NotFoundError } = require('../utils/errors');
+const { ConflictError, ForbiddenError, NotFoundError } = require('../utils/errors');
 
-async function getDueAssets({ institution, now = new Date() }) {
-  const settings = await Institution.findById(institution).select('configuration.auditIntervalDays').lean();
-  if (!settings) throw new NotFoundError('Institution not found');
-  const intervalDays = settings.configuration?.auditIntervalDays || 90;
+const DEFAULT_AUDIT_INTERVAL_DAYS = 90;
+
+async function getDueAssets({ institution }) {
+  if (!institution) throw new ForbiddenError('Select an institution to access asset audits');
+  const institutionRecord = await Institution.findById(institution)
+    .select('configuration.auditIntervalDays')
+    .lean();
+  if (!institutionRecord) throw new NotFoundError('Institution not found');
+
+  const intervalDays = institutionRecord.configuration?.auditIntervalDays || DEFAULT_AUDIT_INTERVAL_DAYS;
+  const now = new Date();
+  const dueBefore = new Date(now.getTime() - intervalDays * 24 * 60 * 60 * 1000);
   const assets = await Asset.find({
     institution,
-    status: { $nin: ['archived', 'deleted'] },
+    status: { $nin: ['archived', 'deleted', 'disposed'] },
     deletedAt: null,
-  }).select('name assetTag category status location nextAuditAt lastAuditedAt createdAt').lean();
-  const due = assets.map((asset) => {
-    const auditDueAt = asset.nextAuditAt
-      ? new Date(asset.nextAuditAt)
-      : new Date(new Date(asset.lastAuditedAt || asset.createdAt).getTime() + intervalDays * 24 * 60 * 60 * 1000);
-    return { ...asset, auditDueAt };
-  }).filter((asset) => asset.auditDueAt <= now).sort((first, second) => first.auditDueAt - second.auditDueAt);
-  return { intervalDays, items: due };
+    $or: [
+      { nextAuditAt: { $lte: now } },
+      { nextAuditAt: null, lastAuditedAt: { $lte: dueBefore } },
+      { nextAuditAt: null, lastAuditedAt: null, createdAt: { $lte: dueBefore } },
+    ],
+  })
+    .select('assetTag name category status location nextAuditAt lastAuditedAt createdAt')
+    .sort({ nextAuditAt: 1, lastAuditedAt: 1, createdAt: 1 })
+    .lean();
+
+  const intervalMilliseconds = intervalDays * 24 * 60 * 60 * 1000;
+  const items = assets.map((asset) => ({
+    ...asset,
+    auditDueAt: asset.nextAuditAt
+      || new Date(new Date(asset.lastAuditedAt || asset.createdAt).getTime() + intervalMilliseconds),
+  }));
+  return { items, intervalDays };
 }
 
 async function createAudit({ institution, title, createdBy, assetIds }) {
   if (assetIds?.length) {
-    const assets = await Asset.find({
-      _id: { $in: assetIds },
+    const assets = await Asset.find({  
+      _id: { $in: assetIds },    
       institution,
-      status: { $nin: ['archived', 'deleted'] },
+      status: { $nin: ['archived', 'deleted', 'disposed'] },
       deletedAt: null,
     }).select('_id').lean();
     if (assets.length !== new Set(assetIds.map((id) => id.toString())).size) {
@@ -51,7 +68,7 @@ async function recordScan({ auditId, institution, assetId, result, comment, scan
 
       const asset = await Asset.findOne({ _id: assetId, institution }).session(session);
       if (!asset) throw new NotFoundError('Asset not found');
-      if (asset.status === 'archived' || asset.status === 'deleted' || asset.deletedAt) {
+      if (['archived', 'deleted', 'disposed'].includes(asset.status) || asset.deletedAt) {
         throw new ConflictError('Archived or deleted assets cannot be audited');
       }
 

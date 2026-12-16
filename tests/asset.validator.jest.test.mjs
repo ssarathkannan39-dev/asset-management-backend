@@ -7,10 +7,10 @@ import {
 } from '../utils/schemas.js';
 
 describe('asset validators', () => {
-  it('requires a name and a valid category', () => {
+  it('requires a name and accepts an institution-configured category value', () => {
     expect(createAssetSchema.safeParse({}).success).toBe(false);
     expect(createAssetSchema.safeParse({ name: 'Laptop' }).success).toBe(false);
-    expect(createAssetSchema.safeParse({ name: 'Laptop', category: 'Unknown' }).success).toBe(false);
+    expect(createAssetSchema.safeParse({ name: 'Laptop', category: 'Unknown' }).success).toBe(true);
     expect(createAssetSchema.safeParse({ name: 'Laptop', category: 'Laptop' }).success).toBe(true);
   });
 
@@ -36,7 +36,7 @@ describe('asset validators', () => {
   it('preserves partial update semantics', () => {
     expect(updateAssetSchema.safeParse({}).success).toBe(true);
     expect(updateAssetSchema.safeParse({ status: 'retired' }).success).toBe(true);
-    expect(updateAssetSchema.safeParse({ category: 'Unknown' }).success).toBe(false);
+    expect(updateAssetSchema.safeParse({ category: 'Unknown' }).success).toBe(true);
   });
 
   it('applies list defaults and enforces pagination boundaries', () => {

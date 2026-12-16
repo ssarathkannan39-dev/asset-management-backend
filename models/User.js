@@ -12,6 +12,13 @@ const normalizeInstitutionRef = (institution) => {
       _id: id.toString(),
       name: institution.name || null,
       code: institution.code || null,
+      branding: institution.configuration?.branding ? {
+        organizationName: institution.configuration.branding.organizationName || '',
+        primaryColor: institution.configuration.branding.primaryColor || '#0f5bb8',
+      } : undefined,
+      generalSettings: institution.configuration?.generalSettings ? {
+        defaultDashboard: institution.configuration.generalSettings.defaultDashboard || 'operations',
+      } : undefined,
     };
   }
   return null;
@@ -37,6 +44,7 @@ const userSchema = new mongoose.Schema(
     institution: { type: mongoose.Schema.Types.ObjectId, ref: 'Institution', default: null },
     institutions: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Institution' }],
     menuAccess: { type: [String], default: [] },
+    permissionGroups: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'PermissionGroup' }], default: [] },
     location: { type: String, trim: true },
     phone: { type: String, trim: true },
     website: { type: String, trim: true },
@@ -66,6 +74,14 @@ userSchema.methods.comparePassword = function comparePassword(candidate) {
 userSchema.methods.toSafeJSON = function toSafeJSON() {
   const institution = normalizeInstitutionRef(this.institution);
   const institutions = normalizeInstitutionList(this.institutions || []);
+  const activeInstitutionId = institution?._id?.toString?.() || institution?.id?.toString?.() || null;
+  const groupModules = Array.isArray(this.permissionGroups)
+    ? this.permissionGroups.flatMap((group) => {
+      const groupInstitutionId = group?.institution?._id?.toString?.() || group?.institution?.toString?.();
+      if (!activeInstitutionId || !groupInstitutionId || groupInstitutionId !== activeInstitutionId) return [];
+      return group?.modules || [];
+    })
+    : [];
 
   return {
     id: this._id,
@@ -75,6 +91,7 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
     institution,
     institutions,
     menuAccess: this.menuAccess || [],
+    groupModules: [...new Set(groupModules)],
     active: this.active,
     deletedAt: this.deletedAt,
     location: this.location,

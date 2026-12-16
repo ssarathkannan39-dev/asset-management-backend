@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Asset = require('../models/Asset');
+const Institution = require('../models/Institution');
 const QRCode = require('qrcode');
 const { ValidationError, ConflictError } = require('../utils/errors');
 const importController = require('../controllers/importController');
@@ -27,9 +28,10 @@ function createResponse() {
   };
 }
 
-function mockNoExistingAssetTags() {
+function mockNoExistingAssetTags(assetTag = { prefix: 'AST-', digits: 6, nextNumber: 1 }) {
   const originalFind = Asset.find;
   const originalAggregate = Asset.aggregate;
+  const originalFindInstitutionById = Institution.findById;
   Asset.find = () => ({
     select() {
       return this;
@@ -37,9 +39,14 @@ function mockNoExistingAssetTags() {
     lean: async () => [],
   });
   Asset.aggregate = async () => [{ numericSuffix: 0 }];
+  Institution.findById = () => ({
+    select() { return this; },
+    lean: async () => ({ configuration: { assetTag } }),
+  });
   return () => {
     Asset.find = originalFind;
     Asset.aggregate = originalAggregate;
+    Institution.findById = originalFindInstitutionById;
   };
 }
 
@@ -133,6 +140,7 @@ test('asset import allocates distinct tags around supplied tags and checks exist
   const originalFind = Asset.find;
   const originalSave = Asset.prototype.save;
   const originalToDataURL = QRCode.toDataURL;
+  const originalFindInstitutionById = Institution.findById;
   let savedTags = [];
   let requestedTags = [];
   Asset.aggregate = async () => [{ numericSuffix: 10 }];
@@ -148,6 +156,10 @@ test('asset import allocates distinct tags around supplied tags and checks exist
     return this;
   };
   QRCode.toDataURL = async () => 'data:image/png;base64,test';
+  Institution.findById = () => ({
+    select() { return this; },
+    lean: async () => ({ configuration: { assetTag: { prefix: 'AST-', digits: 6, nextNumber: 1 } } }),
+  });
   const response = createResponse();
   let controllerError;
 
@@ -166,6 +178,7 @@ test('asset import allocates distinct tags around supplied tags and checks exist
     Asset.find = originalFind;
     Asset.prototype.save = originalSave;
     QRCode.toDataURL = originalToDataURL;
+    Institution.findById = originalFindInstitutionById;
   }
 
   assert.equal(controllerError, undefined);
@@ -175,10 +188,39 @@ test('asset import allocates distinct tags around supplied tags and checks exist
   assert.equal(response.body.imported, 3);
 });
 
+test('asset import allocates generated tags from the institution-configured prefix and sequence', async () => {
+  const originalSave = Asset.prototype.save;
+  const originalToDataURL = QRCode.toDataURL;
+  const restoreFind = mockNoExistingAssetTags({ prefix: 'LAB1-', digits: 3, nextNumber: 8 });
+  let savedTag;
+  let controllerError;
+  Asset.prototype.save = async function save() {
+    savedTag = this.assetTag;
+    return this;
+  };
+  QRCode.toDataURL = async () => 'data:image/png;base64,test';
+
+  try {
+    await importController.importAssets(
+      createRequest([{ name: 'Configured tag asset', category: 'Laptop' }]),
+      createResponse(),
+      (error) => { controllerError = error; }
+    );
+  } finally {
+    Asset.prototype.save = originalSave;
+    QRCode.toDataURL = originalToDataURL;
+    restoreFind();
+  }
+
+  assert.equal(controllerError, undefined);
+  assert.equal(savedTag, 'LAB1-008');
+});
+
 test('asset import rejects tags that already exist before saving the batch', async () => {
   const originalFind = Asset.find;
   const originalAggregate = Asset.aggregate;
   const originalSave = Asset.prototype.save;
+  const originalFindInstitutionById = Institution.findById;
   let saveCount = 0;
   let controllerError;
   Asset.find = () => ({
@@ -186,6 +228,10 @@ test('asset import rejects tags that already exist before saving the batch', asy
     lean: async () => [{ assetTag: 'AST-TEST-001' }],
   });
   Asset.aggregate = async () => [{ numericSuffix: 0 }];
+  Institution.findById = () => ({
+    select() { return this; },
+    lean: async () => ({ configuration: { assetTag: { prefix: 'AST-', digits: 6, nextNumber: 1 } } }),
+  });
   Asset.prototype.save = async function save() {
     saveCount += 1;
     return this;
@@ -201,6 +247,7 @@ test('asset import rejects tags that already exist before saving the batch', asy
     Asset.find = originalFind;
     Asset.aggregate = originalAggregate;
     Asset.prototype.save = originalSave;
+    Institution.findById = originalFindInstitutionById;
   }
 
   assert.ok(controllerError instanceof ConflictError);

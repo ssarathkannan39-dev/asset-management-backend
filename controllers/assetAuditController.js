@@ -2,8 +2,13 @@ const asyncHandler = require('../utils/asyncHandler');
 const { scopeInstitution } = require('../utils/institutionScope');
 const { recordAudit } = require('../utils/audit');
 const assetAuditService = require('../services/assetAudit.service');
+const { ForbiddenError } = require('../utils/errors');
 
-const institutionFor = (req) => scopeInstitution(req, {}).institution;
+const institutionFor = (req) => {
+  const institution = scopeInstitution(req, {}).institution;
+  if (!institution) throw new ForbiddenError('Select an institution to access asset audits');
+  return institution;
+};
 
 exports.create = asyncHandler(async (req, res) => {
   const audit = await assetAuditService.createAudit({

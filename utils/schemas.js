@@ -1,6 +1,7 @@
 const { z } = require('zod');
-const { CATEGORIES, STATUSES } = require('../models/Asset');
+const { STATUSES } = require('../models/Asset');
 const { TYPES: MAINT_TYPES, STATUSES: MAINT_STATUSES } = require('../models/MaintenanceRecord');
+const { MODULE_KEYS } = require('./moduleCatalog');
 
 const nullableOptionalId = z.union([
   z.string().trim().min(1),
@@ -19,6 +20,7 @@ const registerSchema = z.object({
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
+  authSource: z.enum(['local', 'ldap']).optional().default('local'),
   institutionId: nullableOptionalId,
 });
 
@@ -41,9 +43,10 @@ const resetPasswordSchema = z.object({
 
 const createAssetSchema = z.object({
   name: z.string().min(1).max(120),
-  category: z.enum(CATEGORIES),
+  category: z.string().trim().min(1).max(80),
   brand: z.string().max(80).optional(),
   model: z.string().max(80).optional(),
+  customFields: z.record(z.union([z.string().max(1000), z.number().finite(), z.boolean(), z.null()])).optional(),
   serialNumber: z.string().trim().max(120).optional(),
   status: z.enum(STATUSES).optional(),
   nextAuditAt: z.string().datetime().nullable().optional(),
@@ -110,7 +113,7 @@ const assetTagParamSchema = z.object({
 
 const assetListQuerySchema = z.object({
   search: z.string().trim().max(120).optional().or(z.literal('')),
-  category: z.enum(['all', ...CATEGORIES]).optional().or(z.literal('')),
+  category: z.string().trim().max(80).optional().or(z.literal('')),
   status: z.enum(['all', ...STATUSES]).optional().or(z.literal('')),
   page: z.coerce.number().int().min(1).optional().default(1),
   limit: z.coerce.number().int().min(1).max(100).optional().default(20),
@@ -365,6 +368,80 @@ const businessHoursSchema = z.object({
 const institutionConfigurationSchema = z.object({
   institutionId: nullableOptionalId,
   auditIntervalDays: z.number().int().min(1).max(3650).optional(),
+  assetCategories: z.array(z.string().trim().min(1).max(80)).min(1).max(100).optional().superRefine((categories, context) => {
+    if (categories && new Set(categories.map((category) => category.toLocaleLowerCase('en-US'))).size !== categories.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: 'Asset categories must be unique' });
+    }
+  }),
+  assetModels: z.array(z.string().trim().min(1).max(80)).max(250).optional().superRefine((models, context) => {
+    if (models && new Set(models.map((model) => model.toLocaleLowerCase('en-US'))).size !== models.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: 'Asset models must be unique' });
+    }
+  }),
+  assetStatusLabels: z.array(z.object({
+    status: z.enum(STATUSES),
+    label: z.string().trim().min(1).max(60),
+  })).max(STATUSES.length).optional().superRefine((labels, context) => {
+    if (!labels) return;
+    if (new Set(labels.map(({ status }) => status)).size !== labels.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: 'Each lifecycle status can have only one label' });
+    }
+  }),
+  assetCustomFields: z.array(z.object({
+    key: z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/),
+    label: z.string().trim().min(1).max(80),
+    type: z.enum(['text', 'number', 'date', 'select', 'checkbox']),
+    required: z.boolean().optional().default(false),
+    options: z.array(z.string().trim().min(1).max(80)).max(50).optional().default([]),
+  }).superRefine((field, context) => {
+    if (field.type === 'select' && !field.options.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'Select fields need at least one option' });
+    }
+    if (new Set(field.options.map((option) => option.toLocaleLowerCase('en-US'))).size !== field.options.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'Custom field options must be unique' });
+    }
+  })).max(30).optional().superRefine((fields, context) => {
+    if (!fields) return;
+    if (new Set(fields.map(({ key }) => key)).size !== fields.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: 'Custom field keys must be unique' });
+    }
+  }),
+  branding: z.object({
+    organizationName: z.string().trim().max(100).optional(),
+    primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+    footerText: z.string().trim().max(200).optional(),
+  }).optional(),
+  generalSettings: z.object({
+    locale: z.string().trim().min(2).max(20).optional(),
+    dateFormat: z.enum(['MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD']).optional(),
+    weekStartsOn: z.number().int().min(0).max(6).optional(),
+    defaultDashboard: z.enum(['operations', 'personal']).optional(),
+    requireAssetAcceptance: z.boolean().optional(),
+  }).optional(),
+  notificationSettings: z.object({
+    alertEmails: z.array(z.string().trim().email().max(254)).max(20).optional().superRefine((emails, context) => {
+      if (emails && new Set(emails.map((email) => email.toLocaleLowerCase('en-US'))).size !== emails.length) {
+        context.addIssue({ code: z.ZodIssueCode.custom, message: 'Alert emails must be unique' });
+      }
+    }),
+    warrantyReminderDays: z.array(z.number().int().min(1).max(365)).max(12).optional().superRefine((days, context) => {
+      if (days && new Set(days).size !== days.length) {
+        context.addIssue({ code: z.ZodIssueCode.custom, message: 'Warranty reminder days must be unique' });
+      }
+    }),
+  }).optional(),
+  assetTag: z.object({
+    prefix: z.string().trim().max(20).regex(/^[A-Za-z0-9_-]*$/).optional(),
+    digits: z.number().int().min(1).max(12).optional(),
+    nextNumber: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+  }).optional(),
+  labelTemplate: z.object({
+    columns: z.number().int().min(1).max(6).optional(),
+    rows: z.number().int().min(1).max(12).optional(),
+    widthMm: z.number().min(20).max(100).optional(),
+    heightMm: z.number().min(15).max(80).optional(),
+    showCategory: z.boolean().optional(),
+  }).optional(),
   ticketCategories: z.array(z.string().trim().min(1).max(80)).max(100).optional(),
   supportGroups: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
   slaRules: slaRulesSchema.optional(),
@@ -381,6 +458,26 @@ const institutionConfigurationSchema = z.object({
     enabled: z.boolean().default(true),
   })).max(100).optional(),
   approvalPolicies: approvalPoliciesSchema.optional(),
+});
+
+const permissionGroupModulesSchema = z.array(z.enum([...MODULE_KEYS])).max(30).default([]).superRefine((modules, context) => {
+  if (new Set(modules).size !== modules.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Permission group modules must be unique' });
+  }
+});
+
+const permissionGroupSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  description: z.string().trim().max(500).optional().default(''),
+  modules: permissionGroupModulesSchema,
+  memberIds: z.array(z.string().regex(/^[a-fA-F0-9]{24}$/)).max(500).optional().default([]),
+});
+
+const permissionGroupUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  description: z.string().trim().max(500).optional(),
+  modules: permissionGroupModulesSchema.optional(),
+  memberIds: z.array(z.string().regex(/^[a-fA-F0-9]{24}$/)).max(500).optional(),
 });
 
 const serviceWorkflowFieldsSchema = z.object({
@@ -475,6 +572,8 @@ module.exports = {
   endpointCollectorSnapshotSchema,
   deploymentCallbackSchema,
   institutionConfigurationSchema,
+  permissionGroupSchema,
+  permissionGroupUpdateSchema,
   serviceWorkflowCreateSchema,
   serviceWorkflowUpdateSchema,
   conversationIdParamSchema,

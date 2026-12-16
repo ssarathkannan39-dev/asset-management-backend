@@ -24,9 +24,10 @@ const assetSchema = new mongoose.Schema(
     institution: { type: mongoose.Schema.Types.ObjectId, ref: 'Institution', required: true, index: true },
     assetTag: { type: String, required: true, index: true }, // e.g. AST-000123
     name: { type: String, required: true, trim: true },
-    category: { type: String, enum: CATEGORIES, required: true },
+    category: { type: String, trim: true, maxlength: 80, required: true },
     brand: { type: String, trim: true },
     model: { type: String, trim: true },
+    customFields: { type: Map, of: mongoose.Schema.Types.Mixed, default: {} },
     serialNumber: { type: String, trim: true, index: true },
     serialNumberNormalized: { type: String, select: false },
     status: { type: String, enum: STATUSES, default: 'available', index: true },

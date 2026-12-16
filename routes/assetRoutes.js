@@ -19,6 +19,7 @@ const router = express.Router();
 
 router.use(requireAuth);
 
+router.get('/configuration', assetController.getConfiguration);
 router.get('/', validate(assetListQuerySchema, 'query'), assetController.list);
 router.get('/warranty-reminders', requireRole('admin', 'superadmin'), validate(warrantyReminderQuerySchema, 'query'), assetController.warrantyReminders);
 router.get('/tag/:tag', validate(assetTagParamSchema, 'params'), assetController.getByTag);

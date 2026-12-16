@@ -93,6 +93,15 @@ describe('dashboard summary aggregations', () => {
       activeAssignments: 0,
       overdueAssignments: 0,
       maintenanceDue: 0,
+      ticketDashboardEnabled: true,
+      openTickets: 0,
+      ticketsByStatus: {
+        open: 0,
+        in_progress: 0,
+        waiting: 0,
+        resolved: 0,
+        closed: 0,
+      },
       totals: { licenses: 0, accessories: 0, consumables: 0, people: 0 },
       byCategory: {},
     });
@@ -148,6 +157,15 @@ describe('dashboard summary aggregations', () => {
       activeAssignments: 1,
       overdueAssignments: 1,
       maintenanceDue: 1,
+      ticketDashboardEnabled: true,
+      openTickets: 0,
+      ticketsByStatus: {
+        open: 0,
+        in_progress: 0,
+        waiting: 0,
+        resolved: 0,
+        closed: 0,
+      },
       totals: { licenses: 1, accessories: 1, consumables: 1, people: 2 },
       byCategory: { Laptop: 2, Monitor: 1 },
     });
@@ -166,6 +184,15 @@ describe('dashboard summary aggregations', () => {
       activeAssignments: 0,
       overdueAssignments: 0,
       maintenanceDue: 0,
+      ticketDashboardEnabled: true,
+      openTickets: 0,
+      ticketsByStatus: {
+        open: 0,
+        in_progress: 0,
+        waiting: 0,
+        resolved: 0,
+        closed: 0,
+      },
       totals: { licenses: 0, accessories: 0, consumables: 0, people: 1 },
       byCategory: {},
     });
