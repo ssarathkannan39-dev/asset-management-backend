@@ -48,6 +48,7 @@ const assetSchema = new mongoose.Schema(
     warrantyExpiry: { type: Date },
 
     location: { type: String, trim: true },
+    locationRecord: { type: mongoose.Schema.Types.ObjectId, ref: 'Location', default: null, index: true },
     notes: { type: String, trim: true },
 
     currentAssignment: { type: mongoose.Schema.Types.ObjectId, ref: 'Assignment', default: null },

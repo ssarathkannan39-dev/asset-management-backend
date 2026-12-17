@@ -10,6 +10,7 @@ const { ForbiddenError, NotFoundError, ValidationError, ConflictError } = requir
 const asyncHandler = require('../utils/asyncHandler');
 const { recordAudit } = require('../utils/audit');
 const { notifySafely, sendAssignmentWebhook } = require('../utils/notifications');
+const { assertAvailableStatusIsDeployable } = require('../services/assetStatusPolicy');
 
 async function validateKitReferences(items, tenantScope) {
   for (const item of items) {
@@ -146,7 +147,7 @@ exports.checkout = asyncHandler(async (req, res) => {
       const kit = await Kit.findOne({ _id: req.params.id, ...tenant, active: true }).session(session);
       if (!kit) throw new NotFoundError('Active kit not found');
       if (!kit.items.length) throw new ValidationError('Add at least one item to the kit before checkout');
-      const institution = await Institution.findById(tenant.institution).select('configuration.generalSettings.requireAssetAcceptance configuration.generalSettings.assetAcceptanceTerms').session(session);
+      const institution = await Institution.findById(tenant.institution).select('configuration.generalSettings.requireAssetAcceptance configuration.generalSettings.assetAcceptanceTerms configuration.assetStatusLabels').session(session);
       if (!institution) throw new NotFoundError('Institution not found');
       const items = [];
       const seenAssets = new Set();
@@ -159,6 +160,7 @@ exports.checkout = asyncHandler(async (req, res) => {
           const asset = await Asset.findOne({ _id: kitItem.asset, institution: tenant.institution }).session(session);
           if (!asset) throw new NotFoundError(`Kit asset not found: ${kitItem.name}`);
           if (asset.status !== 'available') throw new ConflictError(`${asset.name} is not available for checkout`);
+          assertAvailableStatusIsDeployable(institution.configuration);
           const [assignment] = await Assignment.create([{
             institution: tenant.institution,
             asset: asset._id,

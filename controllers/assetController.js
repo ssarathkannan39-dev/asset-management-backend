@@ -5,6 +5,7 @@ const Maintenance = require('../models/Maintenance');
 const AuditLog = require('../models/AuditLog');
 const Institution = require('../models/Institution');
 const Vendor = require('../models/Vendor');
+const Location = require('../models/Location');
 const { nextAssetTag } = require('../utils/assetTag');
 const { recordAudit } = require('../utils/audit');
 const { NotFoundError, ConflictError, ForbiddenError, ValidationError } = require('../utils/errors');
@@ -142,7 +143,8 @@ const list = asyncHandler(async (req, res) => {
       .skip((pageNum - 1) * limitNum)
       .limit(limitNum)
       .populate({ path: 'institution', select: 'name code' })
-      .populate({ path: 'currentAssignment', select: 'assignedTo checkoutDate dueDate status' }),
+      .populate({ path: 'currentAssignment', select: 'assignedTo checkoutDate dueDate status' })
+      .populate({ path: 'locationRecord', select: 'name type parent' }),
     Asset.countDocuments(filter),
   ]);
 
@@ -180,7 +182,7 @@ const getById = asyncHandler(async (req, res) => {
     for (const field of ['checkedOutBy', 'checkedInBy', 'acceptanceSigner', 'acceptanceSignatureHash']) delete assignmentValue[field];
     return res.json({ asset: safeAsset, assignmentHistory: [assignmentValue], maintenanceHistory: [], limitedView: true });
   }
-  const asset = await Asset.findById(req.params.id).populate('currentAssignment');
+  const asset = await Asset.findById(req.params.id).populate('currentAssignment').populate('locationRecord', 'name type parent');
   if (!asset) throw new NotFoundError('Asset not found');
   await ensureTenantAccess(req, asset);
   if ((asset.deletedAt || asset.status === 'deleted') && !['admin', 'superadmin'].includes(req.user?.role)) {
@@ -257,6 +259,11 @@ const create = asyncHandler(async (req, res) => {
     ? await Vendor.findOne({ _id: req.body.vendorId, institution: institutionId }).select('name')
     : null;
   if (req.body.vendorId && !vendor) throw new NotFoundError('Vendor not found');
+  if (req.body.locationRecord) {
+    const location = await Location.findOne({ _id: req.body.locationRecord, institution: institutionId }).select('name');
+    if (!location) throw new NotFoundError('Location not found');
+    req.body.location = location.name;
+  }
 
   const assetTag = await nextAssetTag({ institutionId });
 
@@ -279,6 +286,11 @@ const update = asyncHandler(async (req, res) => {
   const asset = await Asset.findById(req.params.id);
   if (!asset) throw new NotFoundError('Asset not found');
   await ensureTenantAccess(req, asset);
+  if (req.body.locationRecord) {
+    const location = await Location.findOne({ _id: req.body.locationRecord, institution: asset.institution }).select('name');
+    if (!location) throw new NotFoundError('Location not found');
+    req.body.location = location.name;
+  }
   await validateAssetConfiguration(asset.institution, req.body);
   await assertUniqueSerialNumber({
     institution: asset.institution,

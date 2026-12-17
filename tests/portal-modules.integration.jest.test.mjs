@@ -14,6 +14,7 @@ import {
   User,
 } from './helpers/integrationApp.mjs';
 import ApprovalRequest from '../models/ApprovalRequest.js';
+import Institution from '../models/Institution.js';
 import Assignment from '../models/Assignment.js';
 import License from '../models/License.js';
 import Maintenance from '../models/Maintenance.js';
@@ -260,7 +261,7 @@ describe('setup, vendor, license, ticket, and calendar routes', () => {
     expect(finalApproval.body.reviewHistory.map((entry) => entry.notes)).toEqual(['Budget confirmed', 'Approved']);
   });
 
-  it('imports valid assets and rejects a batch with invalid records before persisting any', async () => {
+  it('imports valid assets, adds new categories dynamically, and validates bad records before persisting any', async () => {
     const institution = await createTestInstitution();
     const admin = await createTestUser({ institution, role: 'admin' });
 
@@ -276,14 +277,21 @@ describe('setup, vendor, license, ticket, and calendar routes', () => {
     });
     expect(imported.body.assets[0].qrCode).toMatch(/^data:image\/png;base64,/);
 
+    const dynamic = await withAuth('post', '/api/import/assets', admin).send({
+      assets: [{ name: 'Imported Appliance', category: 'Appliance' }],
+    });
+    expect(dynamic.status).toBe(201);
+    const configured = await Institution.findById(institution._id).select('configuration.assetCategories');
+    expect(configured.configuration.assetCategories).toContain('Appliance');
+
     const invalid = await withAuth('post', '/api/import/assets', admin).send({
       assets: [
         { name: 'Valid but not persisted', category: 'Laptop' },
-        { name: 'Invalid category', category: 'Appliance' },
+        { name: '', category: 'Laptop' },
       ],
     });
     expect(invalid.status).toBe(400);
-    expect(await Asset.countDocuments({ institution: institution._id })).toBe(1);
+    expect(await Asset.countDocuments({ institution: institution._id })).toBe(2);
   });
 
   it('creates tickets using configured categories and calculates SLA deadlines', async () => {

@@ -33,7 +33,8 @@ async function requireAuth(req, res, next) {
 
   try {
     const user = await User.findById(payload.sub).populate('institution institutions permissionGroups');
-    if (!user || user.deletedAt || !user.active) {
+    if (!user || user.deletedAt || !user.active || user.loginEnabled === false
+      || (payload.v !== undefined && user.refreshTokenVersion !== payload.v)) {
       throw new UnauthorizedError('Account not found or disabled');
     }
 
@@ -48,6 +49,14 @@ async function requireAuth(req, res, next) {
 
     req.user = user;
     req.institution = user.institution;
+    if (payload.impersonatorId) {
+      const allowlist = (process.env.ALLOW_USER_IMPERSONATION || '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
+      const actor = await User.findById(payload.impersonatorId).select('name email role active deletedAt');
+      if (!actor || actor.role !== 'superadmin' || !actor.active || actor.deletedAt || !allowlist.includes(actor.email.toLowerCase())) {
+        throw new UnauthorizedError('Impersonation session is no longer authorized');
+      }
+      req.impersonation = { actor: { id: actor._id, name: actor.name, email: actor.email }, reason: payload.impersonationReason || '' };
+    }
     return next();
   } catch (err) {
     return next(err);

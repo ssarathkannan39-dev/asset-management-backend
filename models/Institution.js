@@ -27,10 +27,13 @@ const institutionSchema = new mongoose.Schema(
       auditIntervalDays: { type: Number, min: 1, max: 3650, default: 90 },
       assetCategories: { type: [String], default: () => CATEGORIES },
       assetModels: { type: [String], default: [] },
+      maintenanceTypes: { type: [String], default: () => ['Repair', 'Scheduled Service', 'Inspection', 'Upgrade', 'Other'] },
       assetStatusLabels: {
         type: [{
           status: { type: String, enum: STATUSES, required: true },
           label: { type: String, required: true, trim: true, maxlength: 60 },
+          category: { type: String, enum: ['deployable', 'undeployable', 'archived', 'pending'], default: 'undeployable' },
+          color: { type: String, match: /^#[0-9a-fA-F]{6}$/, default: '#64748b' },
         }],
         default: [],
       },

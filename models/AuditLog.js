@@ -43,6 +43,11 @@ const auditLogSchema = new mongoose.Schema(
       name: { type: String },
       email: { type: String },
     },
+    impersonation: {
+      actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      actorEmail: { type: String },
+      reason: { type: String, maxlength: 500 },
+    },
     changes: { type: mongoose.Schema.Types.Mixed }, // { before, after } snapshot or diff
     ipAddress: { type: String },
     userAgent: { type: String },

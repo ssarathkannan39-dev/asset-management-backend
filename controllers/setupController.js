@@ -1,5 +1,7 @@
 const Institution = require('../models/Institution');
 const Asset = require('../models/Asset');
+const Accessory = require('../models/Accessory');
+const Maintenance = require('../models/Maintenance');
 const { scopeInstitution } = require('../utils/institutionScope');
 const { ConflictError, ForbiddenError, NotFoundError } = require('../utils/errors');
 const asyncHandler = require('../utils/asyncHandler');
@@ -24,8 +26,9 @@ exports.update = asyncHandler(async (req, res) => {
   if (Array.isArray(req.body.assetCategories)) {
     const institution = await Institution.findById(institutionId).select('configuration.assetCategories');
     const removed = (institution?.configuration?.assetCategories || []).filter((category) => !req.body.assetCategories.includes(category));
-    if (removed.length && await Asset.exists({ institution: institutionId, category: { $in: removed } })) {
-      throw new ConflictError('Categories assigned to assets cannot be removed');
+    if (removed.length && (await Asset.exists({ institution: institutionId, category: { $in: removed } })
+      || await Accessory.exists({ institution: institutionId, category: { $in: removed } }))) {
+      throw new ConflictError('Categories assigned to inventory items cannot be removed');
     }
   }
   if (Array.isArray(req.body.assetModels)) {
@@ -43,6 +46,13 @@ exports.update = asyncHandler(async (req, res) => {
       if (await Asset.exists({ institution: institutionId, [`customFields.${field.key}`]: { $exists: true } })) {
         throw new ConflictError(`Custom field "${field.label}" has saved asset values and cannot be removed`);
       }
+    }
+  }
+  if (Array.isArray(req.body.maintenanceTypes)) {
+    const institution = await Institution.findById(institutionId).select('configuration.maintenanceTypes');
+    const removed = (institution?.configuration?.maintenanceTypes || ['Repair', 'Scheduled Service', 'Inspection', 'Upgrade', 'Other']).filter((type) => !req.body.maintenanceTypes.includes(type));
+    if (removed.length && await Maintenance.exists({ institution: institutionId, type: { $in: removed } })) {
+      throw new ConflictError('Maintenance types used by existing records cannot be removed');
     }
   }
   const updates = {};

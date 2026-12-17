@@ -106,7 +106,7 @@ const login = asyncHandler(async (req, res) => {
   const directoryUser = authSource === 'ldap' ? await authenticateLdap(email, password) : null;
   const authenticated = authSource === 'ldap'
     ? Boolean(directoryUser)
-    : Boolean(user && await user.comparePassword(password));
+    : Boolean(user && user.loginEnabled !== false && await user.comparePassword(password));
 
   if (!user && authenticated && authSource === 'ldap' && process.env.LDAP_AUTO_PROVISION === 'true') {
     const targetInstitution = process.env.LDAP_DEFAULT_INSTITUTION_ID;
@@ -119,6 +119,7 @@ const login = asyncHandler(async (req, res) => {
       name: directoryUser.name,
       email: directoryUser.email,
       password: crypto.randomBytes(48).toString('base64url'),
+      provisioningSource: 'ldap',
       role: 'asset_user',
       institution: institution._id,
       institutions: [institution._id],
@@ -131,7 +132,7 @@ const login = asyncHandler(async (req, res) => {
     await recordAudit({ req, action: 'login_failed', entityType: 'Auth', entityLabel: email });
     throw new UnauthorizedError('Invalid email or password');
   }
-  if (!user.active) throw new UnauthorizedError('Account is disabled');
+  if (!user.active || user.loginEnabled === false) throw new UnauthorizedError('Account is disabled');
   if (typeof user.populate === 'function') await user.populate('institution institutions permissionGroups');
 
   const { institution, institutions } = await resolveUserInstitution(user, institutionId);
@@ -188,7 +189,7 @@ const samlCallback = asyncHandler(async (req, res) => {
   const rawEmail = profile?.[attribute] || profile?.email || profile?.nameID;
   const email = String(Array.isArray(rawEmail) ? rawEmail[0] : rawEmail || '').trim().toLowerCase();
   if (!email) throw new UnauthorizedError('SAML identity did not include an email address');
-  const user = await User.findOne({ email, active: true, deletedAt: null }).populate('institution institutions permissionGroups');
+  const user = await User.findOne({ email, active: true, loginEnabled: { $ne: false }, deletedAt: null }).populate('institution institutions permissionGroups');
   if (!user) {
     await recordAudit({ req, action: 'login_failed', entityType: 'Auth', entityLabel: email });
     throw new UnauthorizedError('No active local account matches this SAML identity');
@@ -218,7 +219,13 @@ const requestPasswordReset = asyncHandler(async (req, res) => {
   }
 
   const email = String(req.body.email || '').trim().toLowerCase();
-  const user = await User.findOne({ email, deletedAt: null, active: true });
+  const user = await User.findOne({
+    email,
+    deletedAt: null,
+    active: true,
+    loginEnabled: { $ne: false },
+    $or: [{ provisioningSource: 'local' }, { provisioningSource: { $exists: false } }],
+  });
 
   if (user) {
     const token = crypto.randomBytes(32).toString('hex');
@@ -260,6 +267,7 @@ const resetPassword = asyncHandler(async (req, res) => {
       passwordResetExpires: { $gt: new Date() },
       deletedAt: null,
       active: true,
+      loginEnabled: { $ne: false },
     },
     {
       $set: { password: passwordHash, passwordResetTokenHash: null, passwordResetExpires: null },
@@ -290,7 +298,7 @@ const refresh = asyncHandler(async (req, res) => {
     user = await user.populate('institution institutions permissionGroups');
   }
 
-  if (!user || user.deletedAt || !user.active || user.refreshTokenVersion !== payload.v) {
+  if (!user || user.deletedAt || !user.active || user.loginEnabled === false || user.refreshTokenVersion !== payload.v) {
     res.clearCookie(REFRESH_COOKIE, { path: '/' });
     throw new UnauthorizedError('Refresh token no longer valid');
   }

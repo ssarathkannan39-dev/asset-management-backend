@@ -57,7 +57,7 @@ exports.createUser = asyncHandler(async (req, res) => {
   const tenant = institutionId();
   if (!(await Institution.exists({ _id: tenant, status: 'active' }))) throw new ServiceUnavailableError('SCIM institution is unavailable', { expose: true });
   if (await User.exists({ email })) throw new ConflictError('A user with this email already exists');
-  const user = await User.create({ name: displayName, email, password: crypto.randomBytes(48).toString('base64url'), role: 'asset_user', institution: tenant, institutions: [tenant], active });
+  const user = await User.create({ name: displayName, email, password: crypto.randomBytes(48).toString('base64url'), loginEnabled: true, provisioningSource: 'scim', role: 'asset_user', institution: tenant, institutions: [tenant], active });
   const baseUrl = `${req.protocol}://${req.get('host')}/api/scim/v2`;
   req.institution = tenant;
   await recordAudit({ req, action: 'create', entityType: 'User', entityId: user._id, entityLabel: user.email, changes: { provisionedBy: 'SCIM', role: 'asset_user' } });
